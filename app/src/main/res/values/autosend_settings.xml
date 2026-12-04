@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- autosend:as-countdown-core (R7; D72, OD72, OD73, OD83, OD91): Settings rows for the delay with
+     Undo on voice auto-sends (Default SMS group). -->
+<resources>
+    <string name="autosend_settings_category">Voice auto-send</string>
+    <string name="autosend_delay_enabled_title">Delay voice auto-sends</string>
+    <string name="autosend_delay_enabled_summary_on">Voice and watch messages wait a few seconds with Undo before sending</string>
+    <string name="autosend_delay_enabled_summary_off">Voice and watch messages send right away</string>
+    <string name="autosend_delay_seconds_title">Delay before sending</string>
+    <string name="autosend_delay_seconds_value">%1$d seconds</string>
+</resources>

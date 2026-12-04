@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.voice2sms.nativecompose.NativeComposePrefs;
+import com.voice2sms.autosend.SendCountdownPrefs;
 
 import com.voice2sms.sendlater.SendLaterSettings;
 import com.voice2sms.sendlater.a11y.A11yWarning;
@@ -181,6 +182,15 @@ public class SettingsActivity extends AppCompatActivity
             if (openIn != null) {
                 openIn.setOnPreferenceClickListener(pref -> {
                     showOpenInChoice();
+                    return true;
+                });
+            }
+            // Voice auto-send delay duration (R7): int in default prefs, via SendCountdownPrefs
+            Preference delaySeconds = findPreference(SendCountdownPrefs.KEY_SECONDS);
+            if (delaySeconds != null) {
+                refreshDelaySeconds(delaySeconds);
+                delaySeconds.setOnPreferenceClickListener(pref -> {
+                    showDelaySecondsChoice(pref);
                     return true;
                 });
             }
@@ -479,6 +489,34 @@ public class SettingsActivity extends AppCompatActivity
                         ? R.string.nativecompose_accessibility_on
                         : R.string.nativecompose_accessibility_off);
             }
+        }
+
+        /** R7: the duration row's summary, e.g. "3 seconds". */
+        private void refreshDelaySeconds(Preference pref) {
+            pref.setSummary(getString(R.string.autosend_delay_seconds_value,
+                    SendCountdownPrefs.getSeconds(requireContext())));
+        }
+
+        /** R7: pick 2, 3, 5 or 10 seconds; the current one is checked. */
+        private void showDelaySecondsChoice(Preference pref) {
+            android.content.Context c = requireContext();
+            final int[] choices = SendCountdownPrefs.choices();
+            int current = SendCountdownPrefs.getSeconds(c);
+            CharSequence[] items = new CharSequence[choices.length];
+            int checked = -1;
+            for (int i = 0; i < choices.length; i++) {
+                items[i] = getString(R.string.autosend_delay_seconds_value, choices[i]);
+                if (choices[i] == current) checked = i;
+            }
+            new AlertDialog.Builder(c)
+                    .setTitle(R.string.autosend_delay_seconds_title)
+                    .setSingleChoiceItems(items, checked, (d, which) -> {
+                        SendCountdownPrefs.setSeconds(c, choices[which]);
+                        refreshDelaySeconds(pref);
+                        d.dismiss();
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
         }
 
         /** R1: the two choices with their one-line explanations; the current one is checked. */
