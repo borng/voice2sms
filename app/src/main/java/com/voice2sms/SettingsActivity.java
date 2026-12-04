@@ -437,6 +437,10 @@ public class SettingsActivity extends AppCompatActivity
                 out.add(c.getString(R.string.nativecompose_needs_choice));
             } else if (NativeComposePrefs.needsAttention(openIn, NativeComposePrefs.getAccount(c))) {
                 out.add(c.getString(R.string.nativecompose_needs_account));
+            } else if (NativeComposePrefs.breakerNeedsAttention(openIn,
+                    com.voice2sms.nativecompose.NativeComposeLauncher.breakerTripped(c))) {
+                // R6/OD97: GV changed; re-choosing the Google Voice app resets the breaker (OD93)
+                out.add(c.getString(R.string.nativecompose_needs_rechoose));
             }
             return out;
         }

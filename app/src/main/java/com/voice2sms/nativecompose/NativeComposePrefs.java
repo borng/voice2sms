@@ -93,6 +93,14 @@ public final class NativeComposePrefs {
         return NATIVE.equals(openIn) && (account == null || account.isEmpty());
     }
 
+    /**
+     * R6/OD97: the breaker tripped (Google Voice's layout changed) while native is chosen. Links
+     * open in voice2sms until the user picks the Google Voice app again, which resets it (OD93).
+     */
+    public static boolean breakerNeedsAttention(String openIn, boolean breakerTripped) {
+        return NATIVE.equals(openIn) && breakerTripped;
+    }
+
     // ------------------------------------------------------------------ writes
 
     /** Stores the choice ({@link #WEBVIEW} or {@link #NATIVE}); null clears it. */

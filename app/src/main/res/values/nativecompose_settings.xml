@@ -33,6 +33,7 @@
     <!-- "Needs: ..." words on the Default SMS group row -->
     <string name="nativecompose_needs_choice">where SMS links open</string>
     <string name="nativecompose_needs_account">Google Voice account</string>
+    <string name="nativecompose_needs_rechoose">Google Voice app changed: choose it again</string>
 
     <!-- Wizard step -->
     <string name="nativecompose_wizard_body">Choose where a tapped SMS link opens. You can change this later in Settings, under Default SMS app.</string>
