@@ -27,9 +27,15 @@ public final class VoiceOverlayIds {
     /** RecyclerView of bubbles: row content descriptions for the watermark and reply detection. */
     public static final String BUBBLE_LIST = PREFIX + "list";
 
+    /**
+     * Host of the Jetpack Compose thread screen (GV 2026.11.08+, LIVE-F16, R46, R51): presence and
+     * the root of the bounded Compose walk. Nothing under it has a resource id.
+     */
+    public static final String THREAD_HOST = PREFIX + "voice_thread_host_container";
+
     /** R8 allowlist: the full resource ids above, nothing else. */
     public static final List<String> R8_IDS = Collections.unmodifiableList(Arrays.asList(
-            TOOLBAR_TITLE, SEND_TEXT, SEND_BUTTON, INPUT_CONTAINER, BUBBLE_LIST, CHIP));
+            TOOLBAR_TITLE, SEND_TEXT, SEND_BUTTON, INPUT_CONTAINER, BUBBLE_LIST, CHIP, THREAD_HOST));
 
     private VoiceOverlayIds() {}
 

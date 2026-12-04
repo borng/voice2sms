@@ -33,6 +33,7 @@ import java.util.Set;
 import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Send Later on the native Google Voice thread screen (A3: part of GeminiSmsInterceptService).
@@ -49,6 +50,13 @@ import java.util.concurrent.Executors;
  * clears the draft (R5, D13) and offers Undo for 10 s (R6). Chip tap: edit or filtered Upcoming
  * (R18). While a thread with a holdIfReplied message is open, new inbound bubbles go to
  * {@link SendLaterEngine#onInboundEvent} (R33). Never logs Voice content (I7).
+ *
+ * <p>Compose thread screen (GV 2026.11.08+, R46-R50): when the legacy ids are absent and the
+ * thread host is present, the debounced refresh hands one bounded Compose read to the
+ * {@code sendlater-voice} worker (stale requests are skipped) and applies its reading on the main
+ * thread. On Compose readings the group-title heuristic is skipped (the matcher decides, OD60), the
+ * on-screen thread source is unavailable (R49), no bubble is read, and the tab capture carries a
+ * NOT_READ watermark (OD52). The tab tap reads the Compose screen on the worker too.
  */
 public final class VoiceOverlayController {
 
@@ -91,6 +99,13 @@ public final class VoiceOverlayController {
     private PendingScheduled scheduled;
     private PendingScheduled undo;
     private final Set<String> reported = new HashSet<>();
+    /** Worker Compose reading waiting for the refresh() call that the worker posts (main thread). */
+    private boolean composeReady;
+    private ScreenNodes.Reading composeReading;
+    /** The last applied reading came from the Compose reader (main thread). */
+    private boolean lastCompose;
+    /** Generation of screen readings: a queued Compose read older than the latest refresh is skipped. */
+    private final AtomicInteger readGeneration = new AtomicInteger();
     /** UI M2 (native): one sheet per tab tap burst. */
     private final OverlayGeometry.TapGate tabGate = new OverlayGeometry.TapGate();
 
@@ -151,6 +166,8 @@ public final class VoiceOverlayController {
             }
         }
         receiverRegistered = false;
+        readGeneration.incrementAndGet();
+        lastCompose = false;
         service = null;
         windows = null;
         nodes = null;
@@ -211,6 +228,11 @@ public final class VoiceOverlayController {
 
     /** Debounced, main thread. */
     private void refresh() {
+        // A Compose reading handed over by the worker is used by this call only (R46).
+        final boolean fromWorker = composeReady;
+        final ScreenNodes.Reading workerReading = composeReading;
+        composeReady = false;
+        composeReading = null;
         if (service == null) return;
         if (!isScreenOn()) {
             hideOverlays();
@@ -221,16 +243,29 @@ public final class VoiceOverlayController {
             openEntry = null;
             return;
         }
-        ScreenNodes.Reading r = nodes.read();
+        ScreenNodes.Reading r;
+        if (fromWorker) {
+            r = workerReading;
+        } else {
+            final int gen = readGeneration.incrementAndGet();
+            r = nodes.read();
+            if (r != null && r.composeHost) {
+                readComposeOnWorker(gen);
+                return;
+            }
+        }
         if (r == null) {
             // Voice is not in front: package changed, remove everything.
+            lastCompose = false;
             windows.hideAll();
             openEntry = null;
             OnScreenThreadSource.INSTANCE.setOpen(null);
             return;
         }
+        lastCompose = r.fromCompose;
         boolean high = r.level == VoiceScreenSignature.Level.HIGH;
-        boolean group = !high || VoiceOverlayState.isGroupTitle(r.title);
+        // OD60: on Compose readings the matcher's top-bar rules decide 1:1 vs group (R47 (c)).
+        boolean group = !high || (!r.fromCompose && VoiceOverlayState.isGroupTitle(r.title));
         PendingIndex.Entry entry = high && !group ? index.lookup(r.title) : null;
         VoiceOverlayState st = VoiceOverlayState.compute(r.level,
                 r.draft != null && !r.draft.isEmpty(), group, true, entry != null ? entry.total() : 0);
@@ -240,10 +275,27 @@ public final class VoiceOverlayController {
         boolean showTab = st.isTabVisible() && !tabGate.isBlocking(SystemClock.elapsedRealtime());
         windows.update(showTab, chipLabel, r.anchor);
         OnScreenThreadSource.INSTANCE.setOpen(high && !group
-                ? new OnScreenThreadSource.OpenThread(r.title, r.atNewest) : null);
+                ? new OnScreenThreadSource.OpenThread(r.title, r.atNewest, r.fromCompose) : null);
 
         if (high && scheduled != null) runScheduled();
-        if (entry != null && entry.hasHoldWatch()) earlyHold(entry);
+        // R49: no bubble is read on the Compose screen; early hold comes from the listener there.
+        if (!r.fromCompose && entry != null && entry.hasHoldWatch()) earlyHold(entry);
+    }
+
+    /** R46: one bounded Compose read on the worker; applied only if no newer refresh happened. */
+    private void readComposeOnWorker(final int gen) {
+        final ScreenNodes n = nodes;
+        WORKER.execute(() -> {
+            if (gen != readGeneration.get()) return;
+            final ScreenNodes.Reading cr = n.readCompose();
+            main.post(() -> {
+                if (service == null || gen != readGeneration.get()) return;
+                // Applied synchronously, so no later event can consume a stale reading.
+                composeReading = cr;
+                composeReady = true;
+                refresh();
+            });
+        });
     }
 
     // ------------------------------------------------------------------ chip state (R17)
@@ -298,6 +350,10 @@ public final class VoiceOverlayController {
         // opens one sheet.
         if (!tabGate.tryEnter(SystemClock.elapsedRealtime())) return;
         windows.disableTab();
+        if (lastCompose) {
+            onComposeTabTap();
+            return;
+        }
         final String title = nodes.readTitle();
         if (title == null || VoiceOverlayState.isGroupTitle(title)) {
             releaseTab();
@@ -307,7 +363,7 @@ public final class VoiceOverlayController {
         WORKER.execute(() -> {
             final List<String> contacts = CandidateLookup.contacts(c, title);
             final List<String> directory = CandidateLookup.directory(c, title);
-            main.post(() -> openSheet(title, contacts, directory));
+            main.post(() -> openSheet(title, contacts, directory, null));
         });
     }
 
@@ -317,10 +373,41 @@ public final class VoiceOverlayController {
         if (service != null) scheduleRefresh();
     }
 
-    private void openSheet(String title, List<String> contacts, List<String> directory) {
+    /**
+     * Compose tab tap (R46, R49): title, candidates and the capture are read on the worker (the
+     * Compose reader never runs on the main thread); the capture's watermark is NOT_READ (OD52).
+     * The group heuristic is not applied: the matcher's HIGH already excluded groups (OD60).
+     */
+    private void onComposeTabTap() {
+        final Context c = app;
+        final ScreenNodes n = nodes;
+        WORKER.execute(() -> {
+            final String title = n.readTitle();
+            if (title == null) {
+                main.post(this::releaseTab);
+                return;
+            }
+            final List<String> contacts = CandidateLookup.contacts(c, title);
+            final List<String> directory = CandidateLookup.directory(c, title);
+            final VoiceDraftSnapshot snap = VoiceDraftSnapshot.capture(n, System.currentTimeMillis(),
+                    TimeZone.getDefault(), contacts, directory, true);
+            main.post(() -> {
+                if (service == null) return;
+                if (snap == null) {
+                    releaseTab();
+                    return;
+                }
+                openSheet(title, contacts, directory, snap);
+            });
+        });
+    }
+
+    /** {@code captured}: the Compose capture taken on the worker, or null to capture here (legacy ids). */
+    private void openSheet(String title, List<String> contacts, List<String> directory,
+                           VoiceDraftSnapshot captured) {
         if (service == null) return;
-        VoiceDraftSnapshot snap = VoiceDraftSnapshot.capture(nodes, System.currentTimeMillis(),
-                TimeZone.getDefault(), contacts, directory);
+        VoiceDraftSnapshot snap = captured != null ? captured : VoiceDraftSnapshot.capture(nodes,
+                System.currentTimeMillis(), TimeZone.getDefault(), contacts, directory);
         // The candidates were looked up for `title`: drop the tap when the thread changed meanwhile.
         if (snap == null || !title.equals(snap.getDisplayName())) {
             releaseTab();

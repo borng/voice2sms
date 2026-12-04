@@ -19,7 +19,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Thread source for the native Voice thread that is on screen right now (OD21): its visible
  * bubbles, both directions. Available only while a HIGH 1:1 thread is open, its list shows the
  * newest rows, and the conversation asked for is that thread (same number as a number title, or
- * the same display name). Registered once per process with {@link SendLaterEngine#registerSource}.
+ * the same display name). Never available while the open thread was read by the Compose reader
+ * (R49, OD52): reply detection there comes from the notification listener only. Registered once
+ * per process with {@link SendLaterEngine#registerSource}.
  */
 final class OnScreenThreadSource implements OutboundCapableSource {
 
@@ -28,11 +30,19 @@ final class OnScreenThreadSource implements OutboundCapableSource {
         final String title;
         final String key;
         final boolean atNewest;
+        /** Read by the Compose reader: no bubble can be read there, so the source is unavailable (R49). */
+        final boolean fromCompose;
 
+        /** A legacy id reading. */
         OpenThread(String title, boolean atNewest) {
+            this(title, atNewest, false);
+        }
+
+        OpenThread(String title, boolean atNewest, boolean fromCompose) {
             this.title = title;
             this.key = PendingIndex.keyForTitle(title);
             this.atNewest = atNewest;
+            this.fromCompose = fromCompose;
         }
     }
 
@@ -59,7 +69,8 @@ final class OnScreenThreadSource implements OutboundCapableSource {
 
     @Override public boolean isAvailable() {
         OpenThread t = open;
-        return nodes != null && t != null && t.key != null && t.atNewest;
+        // R49: a Compose screen shows no readable bubbles, so an empty read must never mean "no reply".
+        return nodes != null && t != null && t.key != null && t.atNewest && !t.fromCompose;
     }
 
     @Override public boolean isAvailableFor(ConversationRef ref) {

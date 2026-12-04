@@ -146,6 +146,8 @@ public final class PreSendCheck {
     }
 
     private static boolean nothingSeen(Watermark w) {
+        // OD52: a NOT_READ capture saw nothing because it could not look, not because the thread was empty.
+        if (w != null && w.getQuality() == Watermark.Quality.NOT_READ) return false;
         return w != null && w.getNewestTs() == null && w.getBubbleHash() == null && w.getNewestServerId() == null;
     }
 
