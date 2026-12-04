@@ -35,7 +35,9 @@ import java.util.List;
  * in "Default SMS app", the Google account in "Google account", accessibility in "Send Later" and
  * in "Gemini", the other items in "Send Later". An item for a feature that is off is not flagged:
  * Send Later's items only count while Send Later is on (accessibility still counts for Gemini),
- * and the full-screen-intent permission only exists on Android 14+ (API 34).
+ * and the full-screen-intent permission only exists on Android 14+ (API 34). While "Open SMS
+ * links in" is set to Google Voice (R1, OD50), accessibility also counts in "Default SMS app",
+ * where that setting's rows live.
  */
 public final class SetupChecks {
 
@@ -47,6 +49,12 @@ public final class SetupChecks {
 
     /** Send Later row for the full-screen-intent permission (API 34+). */
     public static final String KEY_FULL_SCREEN_ROW = "sendlater_full_screen";
+
+    /**
+     * Default SMS group row for the accessibility service, shown while "Open SMS links in" is set
+     * to Google Voice (R1, OD50).
+     */
+    public static final String KEY_NATIVE_ACCESSIBILITY_ROW = "nativecompose_accessibility";
 
     /** A required setup item, with the plain word shown in "Needs: ...". */
     public enum Item {
@@ -88,19 +96,32 @@ public final class SetupChecks {
      * order, without duplicates. Never null; empty for an unknown group.
      */
     public static List<Item> missing(Probes probes, String groupKey) {
+        return missing(probes, groupKey, false);
+    }
+
+    /**
+     * {@link #missing(Probes, String)}, plus R1 / OD50: while "Open SMS links in" is set to Google
+     * Voice ({@code nativeChosen}, NativeComposePrefs.isNativeChosen on the phone) the
+     * accessibility service is also required in the Default SMS group, whose sub-screen holds that
+     * setting's rows.
+     */
+    public static List<Item> missing(Probes probes, String groupKey, boolean nativeChosen) {
         if (probes == null || groupKey == null) return Collections.emptyList();
         List<Item> out = new ArrayList<>();
         for (Item item : Item.values()) {
             if (rowKey(item, groupKey) == null) continue;   // not in this group
-            if (!applies(probes, item, groupKey)) continue;
+            if (!applies(probes, item, groupKey, nativeChosen)) continue;
             if (!probes.isOk(item)) out.add(item);
         }
         return out;
     }
 
     /** True when {@code item} counts for {@code groupKey} right now (feature on, API level). */
-    static boolean applies(Probes probes, Item item, String groupKey) {
+    static boolean applies(Probes probes, Item item, String groupKey, boolean nativeChosen) {
         if (item == Item.FULL_SCREEN_INTENT && probes.sdkInt() < 34) return false;
+        // nativecompose:nc-prefs-setting (R1, OD50): accessibility counts in Default SMS only
+        // while native compose is chosen.
+        if (GROUP_DEFAULT_SMS.equals(groupKey) && item == Item.ACCESSIBILITY) return nativeChosen;
         if (GROUP_SEND_LATER.equals(groupKey)) return probes.sendLaterEnabled();
         return true;
     }
@@ -113,6 +134,7 @@ public final class SetupChecks {
         if (item == null || groupKey == null) return null;
         switch (groupKey) {
             case GROUP_DEFAULT_SMS:
+                if (item == Item.ACCESSIBILITY) return KEY_NATIVE_ACCESSIBILITY_ROW;
                 return item == Item.DEFAULT_SMS ? "set_default_sms" : null;
             case GROUP_ACCOUNT:
                 return item == Item.GOOGLE_ACCOUNT ? "switch_account" : null;
