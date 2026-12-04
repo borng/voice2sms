@@ -105,6 +105,8 @@ public class GVoiceWebViewActivity extends Activity {
      * compose; the page is armed with the request id and fired natively behind AutoSendGate.
      */
     private AutoSendRun autoSendRun;
+    /** R9: the request id onIntent minted (or adopted) for the current intent; null = review compose. */
+    private String autoSendIntentId;
     /** The in-activity countdown bar (R10), over the WebView. */
     private View autoSendBar;
     private boolean injected = false;
@@ -195,8 +197,10 @@ public class GVoiceWebViewActivity extends Activity {
         // deliver M1: a regular compose holds the WebView from its intent on (no scheduled
         // launch loads a page over it until the script clicks Send, gives up or MAX_MS).
         // R9: one request id per authorized intent, minted here.
+        autoSendIntentId = null;
         if (!scheduledLaunch && recipient != null) {
-            autoSendRun.onIntent(regularAutoSend, recipient, body, getIntent().getStringExtra("wear_request_id"));
+            autoSendIntentId = autoSendRun.onIntent(regularAutoSend, recipient, body,
+                    getIntent().getStringExtra("wear_request_id"));
         }
         if (!scheduledLaunch && recipient != null) noteRegularCompose();
         webView.setWebChromeClient(new WebChromeClient() {
@@ -301,9 +305,10 @@ public class GVoiceWebViewActivity extends Activity {
         injected = false;
         // R9: a new regular intent ends a running countdown, unless it is the same authorized
         // request (same recipient and body), which adopts it.
+        autoSendIntentId = null;
         if (autoSendRun != null) {
             boolean composes = recipient != null && (scheduledSend == null || !scheduledSend.isActive());
-            autoSendRun.onIntent(regularAutoSend && composes, recipient, body,
+            autoSendIntentId = autoSendRun.onIntent(regularAutoSend && composes, recipient, body,
                     intent.getStringExtra("wear_request_id"));
         }
         // deliver M1: the regular compose holds the WebView from now on (bounded).
@@ -683,6 +688,9 @@ public class GVoiceWebViewActivity extends Activity {
         boolean autoSend = regularAutoSend;
         // Phase 2.1 (R9): only a request this Activity minted (and did not end) is a voice auto-send.
         if (autoSend && (autoSendRun == null || autoSendRun.currentId() == null)) autoSend = false;
+        // Arm only the id onIntent minted for THIS intent: a fire still in flight for an earlier
+        // request stays current, but it is never re-accepted or re-armed by a later compose.
+        if (autoSend && !autoSendRun.isCurrent(autoSendIntentId)) autoSend = false;
         int autoSendDelay = prefs.getInt("auto_send_delay", 2) * 1000;
 
         // Global auto-send rate limit (single chokepoint for Gemini, Wear,

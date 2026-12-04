@@ -154,7 +154,11 @@ public final class AutoSendRun implements AutoSendUndo.Target {
     public boolean accept() {
         if (req == null) return false;
         if (live(req.id)) return true;
-        if (countdown.state(req.id) != SendCountdown.State.IDLE
+        SendCountdown.State s = countdown.state(req.id);
+        // A fire in flight keeps its request: onClicked / onFailed / onNoAnswer settle it (its
+        // notice, marker and OWNERS entry). Only a never-accepted request may be dropped here.
+        if (s == SendCountdown.State.FIRED) return false;
+        if (s != SendCountdown.State.IDLE
                 || !countdown.accept(req.id, SystemClock.elapsedRealtime())) {
             req = null;
             return false;
