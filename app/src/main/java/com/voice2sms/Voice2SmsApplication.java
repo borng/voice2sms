@@ -48,6 +48,10 @@ public class Voice2SmsApplication extends Application {
         ensureNotificationChannels();
         com.voice2sms.sendlater.engine.SendLaterEngine.setSender(new com.voice2sms.sendlater.send.WebViewScheduledSender());
         com.voice2sms.sendlater.engine.SendLaterEngine.onProcessStart(this);
+        // Phase 2.1 (R10, R12): the countdown's Undo receiver, and the marker of an auto-send
+        // this process's predecessor died during ("Not sent" notice; never a resend).
+        com.voice2sms.autosend.AutoSendUndo.install(this);
+        com.voice2sms.autosend.AutoSendPending.checkAtProcessStart(this);
     }
 
     /**

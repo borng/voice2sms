@@ -13,9 +13,10 @@ import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 /**
- * Posts a "Sent via Google Voice" notification on any auto-send path (Gemini,
- * RespondViaMessage, etc.) except watch-originated sends, which use the BAL-
- * fallback notification in WearSmsListenerService instead.
+ * The "Sent" notification of an auto-send, hidden by {@code show_autosend_notification}.
+ * Phase 2.1 (R10): voice auto-sends post it after the page clicked Send
+ * ({@link #showSent}), replacing their countdown notification; SmsHandlerActivity no longer
+ * posts it before launching. {@link #show} is kept for any other caller.
  */
 public final class AutoSendNotifier {
 
@@ -55,6 +56,36 @@ public final class AutoSendNotifier {
                 .build();
 
         nm.notify(id, notif);
+    }
+
+    /**
+     * R10: request {@code notifId}'s countdown notification becomes "Sent to &lt;who&gt;". With
+     * {@code show_autosend_notification} off (it hides only this one) the countdown is taken down.
+     */
+    public static void showSent(Context context, int notifId, String who) {
+        NotificationManager nm = (NotificationManager)
+                context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (!PreferenceManager.getDefaultSharedPreferences(context)
+                .getBoolean("show_autosend_notification", true)) {
+            nm.cancel(notifId);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        ensureChannel(nm);
+        Notification notif = new NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.sym_action_chat)
+                .setContentTitle(com.voice2sms.autosend.AutoSendTexts.sentTo(who))
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setOngoing(false)
+                .setAutoCancel(true)
+                .build();
+        nm.notify(notifId, notif);
     }
 
     static void ensureChannel(NotificationManager nm) {

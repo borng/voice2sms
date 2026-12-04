@@ -306,6 +306,14 @@
         </service>
         <!-- sendlater:reply-listener end -->
 
+        <!-- nativecompose:as-countdown-wiring start (R12): dismissing the "Not sent / May not have
+             been sent" notice deletes the auto-send marker. Not exported: only the notice's own
+             immutable delete PendingIntent reaches it. -->
+        <receiver
+            android:name=".autosend.AutoSendDismissReceiver"
+            android:exported="false" />
+        <!-- nativecompose:as-countdown-wiring end -->
+
     </application>
 
 </manifest>
