@@ -201,7 +201,6 @@ public final class AutoSendNotices {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         if (body != null) i.putExtra("sms_body", body);
         if (markerId != null) i.putExtra(AutoSendPending.EXTRA_MARKER_ID, markerId);
-        i.putExtra(AutoSendPending.EXTRA_NOTIFICATION_ID, notifId);
         return PendingIntent.getActivity(c, notifId * 4 + 1, i, immutable(PendingIntent.FLAG_UPDATE_CURRENT));
     }
 

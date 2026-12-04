@@ -30,8 +30,6 @@ public final class AutoSendPending {
 
     /** Extra on a Review/Edit intent: the marker it settles (SmsHandlerActivity deletes it). */
     public static final String EXTRA_MARKER_ID = "com.voice2sms.autosend.MARKER_ID";
-    /** Extra on a Review/Edit intent: the notice to take down with it. */
-    public static final String EXTRA_NOTIFICATION_ID = "com.voice2sms.autosend.NOTIFICATION_ID";
 
     /** What the next process start does with the marker it finds. */
     public enum Next { NONE, DELETE, NOT_SENT, MAY_HAVE_SENT }
@@ -114,19 +112,33 @@ public final class AutoSendPending {
         return null;
     }
 
-    /** A Review/Edit tap reached SmsHandlerActivity: settle its marker and take its notice down. */
+    /**
+     * OD98: a Review/Edit tap settles the stored marker only when {@code markerId} is its id.
+     * Then the marker is deleted and the notification id stored in it is returned; otherwise
+     * nothing changes and 0 ("cancel nothing") is returned.
+     */
+    static int settleReviewTap(SharedPreferences p, String markerId) {
+        if (markerId == null || !markerId.equals(p.getString(KEY_ID, null))) return 0;
+        int stored = p.getInt(KEY_NOTIFICATION, 0);
+        p.edit().clear().commit();
+        return stored;
+    }
+
+    /**
+     * A Review/Edit tap reached SmsHandlerActivity (exported, so the extras may come from any
+     * caller). The marker is settled only when the id matches it, and only the notification id
+     * stored in that marker is taken down; the intent's notification id is never trusted.
+     */
     public static void onReviewTap(Context c, Intent intent) {
         if (intent == null) return;
         String id;
-        int notificationId;
         try {
             id = intent.getStringExtra(EXTRA_MARKER_ID);
-            notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0);
         } catch (RuntimeException e) {
             return; // unreadable extras from some other caller
         }
         if (id == null) return;
-        deleteIf(c, id);
-        if (notificationId != 0) AutoSendNotices.cancel(c, notificationId);
+        int settled = settleReviewTap(prefs(c), id);
+        if (settled != 0) AutoSendNotices.cancel(c, settled);
     }
 }
