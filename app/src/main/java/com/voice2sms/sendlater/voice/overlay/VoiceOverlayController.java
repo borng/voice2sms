@@ -473,6 +473,9 @@ public final class VoiceOverlayController {
             return;
         }
         i.setPackage(app.getPackageName()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // LIVE-F17: our own windows never refresh the overlay, so hide the tab and chip here or
+        // they stay drawn over the edit sheet. They come back on Voice's next window event.
+        if (windows != null) windows.hideTabAndChip();
         start(i);
     }
 
