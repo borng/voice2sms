@@ -218,7 +218,8 @@ public class NativeComposeAdapterSourceTest {
                 String before = c.substring(Math.max(0, m.start() - 7), m.start());
                 if (before.equals("Intent.")) continue; // intent actions (ACTION_SEND, ...)
                 if (tok.equals("ACTION_CLICK") || tok.equals("ACTION_SET_TEXT") || tok.equals("GLOBAL_ACTION_BACK")
-                        || tok.equals("ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE_ARGUMENT")
+                        // the Bundle key ACTION_SET_TEXT requires (an argument name, not an action)
+                        || tok.equals("ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE")
                         || tok.equals("ACTION_SEND")) {
                     continue;
                 }
