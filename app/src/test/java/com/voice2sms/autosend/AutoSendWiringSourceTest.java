@@ -319,8 +319,18 @@ public class AutoSendWiringSourceTest {
 
     @Test
     public void undo_turnsTheComposeIntoReview() throws IOException {
+        // OD95: Undo releases the request in AutoSendRun; a later injection then fills a review
+        // compose (regularAutoSend itself keeps its two pinned assignments, AutoSendCollisionTest).
         String act = stripCode(read(ACTIVITY));
-        assertTrue("Undo sets regularAutoSend=false", Pattern.compile("regularAutoSend\\s*=\\s*false").matcher(act).find());
+        String inject = javaMethod(act, "private void injectComposer\\s*\\(\\s*\\)\\s*\\{");
+        assertTrue("injectComposer clears autoSend when autoSendRun.currentId() is null (released by Undo)",
+                Pattern.compile("if\\s*\\([^;{]*autoSendRun\\.currentId\\(\\)\\s*==\\s*null[^;{]*\\)\\s*autoSend\\s*=\\s*false\\s*;")
+                        .matcher(inject).find());
+        Matcher call = Pattern.compile("voice2sms\\(\"\\s*\\+\\s*\\w+\\s*\\+\\s*\",\\s*\"\\s*\\+\\s*\\w+\\s*\\+\\s*\",\\s*(\\w+)\\s*,")
+                .matcher(inject);
+        assertTrue("injectComposer calls voice2sms(recipient, body, <autoSend>, delay)", call.find());
+        assertEquals("injectComposer's voice2sms( call passes false as its third argument",
+                "false", call.group(1));
     }
 
     @Test
