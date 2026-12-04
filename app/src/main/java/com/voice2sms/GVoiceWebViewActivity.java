@@ -33,6 +33,9 @@ import android.util.Base64;
 import androidx.core.view.ViewCompat;
 import androidx.preference.PreferenceManager;
 
+import com.voice2sms.autosend.AutoSendGate;
+import com.voice2sms.autosend.AutoSendRun;
+import com.voice2sms.autosend.AutoSendTexts;
 import com.voice2sms.sendlater.SendLaterSettings;
 import com.voice2sms.sendlater.engine.GvSession;
 import com.voice2sms.sendlater.web.AssetScripts;
@@ -97,6 +100,13 @@ public class GVoiceWebViewActivity extends Activity {
      * that onNewIntent refused while this compose runs replaces getIntent() but not the compose.
      */
     private boolean regularAutoSend;
+    /**
+     * Phase 2.1 (R9-R12): this Activity's voice auto-send countdown. voice2sms() only fills the
+     * compose; the page is armed with the request id and fired natively behind AutoSendGate.
+     */
+    private AutoSendRun autoSendRun;
+    /** The in-activity countdown bar (R10), over the WebView. */
+    private View autoSendBar;
     private boolean injected = false;
     private ValueCallback<Uri[]> fileUploadCallback;
     private volatile boolean stickerInjectionActive;
@@ -163,6 +173,13 @@ public class GVoiceWebViewActivity extends Activity {
         container.addView(webView, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        // R10: the countdown bar sits over the WebView (added after it).
+        autoSendBar = getLayoutInflater().inflate(R.layout.autosend_countdown_bar, container, false);
+        container.addView(autoSendBar);
+        autoSendBar.findViewById(R.id.autosend_bar_undo).setOnClickListener(v -> {
+            if (autoSendRun != null) autoSendRun.undo();
+        });
+        autoSendRun = new AutoSendRun(this, new AutoSendHost());
 
         // Set up the WebViewClient (re-set each time: it captures `this` Activity). The page's
         // V2SBridge object is NOT re-added here (LIVE-F13): it is registered once per WebView
@@ -177,6 +194,10 @@ public class GVoiceWebViewActivity extends Activity {
         boolean scheduledLaunch = scheduledSend.handle(getIntent(), savedInstanceState != null);
         // deliver M1: a regular compose holds the WebView from its intent on (no scheduled
         // launch loads a page over it until the script clicks Send, gives up or MAX_MS).
+        // R9: one request id per authorized intent, minted here.
+        if (!scheduledLaunch && recipient != null) {
+            autoSendRun.onIntent(regularAutoSend, recipient, body, getIntent().getStringExtra("wear_request_id"));
+        }
         if (!scheduledLaunch && recipient != null) noteRegularCompose();
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -278,6 +299,13 @@ public class GVoiceWebViewActivity extends Activity {
         regularAutoSend = wantsAutoSend(intent);
         AutoSendAuth.strip(intent);
         injected = false;
+        // R9: a new regular intent ends a running countdown, unless it is the same authorized
+        // request (same recipient and body), which adopts it.
+        if (autoSendRun != null) {
+            boolean composes = recipient != null && (scheduledSend == null || !scheduledSend.isActive());
+            autoSendRun.onIntent(regularAutoSend && composes, recipient, body,
+                    intent.getStringExtra("wear_request_id"));
+        }
         // deliver M1: the regular compose holds the WebView from now on (bounded).
         if (recipient != null && (scheduledSend == null || !scheduledSend.isActive())) noteRegularCompose();
 
@@ -330,6 +358,8 @@ public class GVoiceWebViewActivity extends Activity {
                 // deliver sec-M1: the next document gets no bridge nonce until it is a finished
                 // trusted GV page (onPageFinished).
                 BRIDGE_NONCE.invalidate();
+                // R9: the page that reported auto-send readiness is gone.
+                if (autoSendRun != null) autoSendRun.onPageStarted();
                 mainFrameUrl = url;
                 // Always inject fingerprint mask (includes dark mode CSS).
                 // Must run early before page renders to avoid flash of light mode.
@@ -651,13 +681,16 @@ public class GVoiceWebViewActivity extends Activity {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
         // deliver M1 (F1): the compose's own request, kept across a refused scheduled intent.
         boolean autoSend = regularAutoSend;
+        // Phase 2.1 (R9): only a request this Activity minted (and did not end) is a voice auto-send.
+        if (autoSend && (autoSendRun == null || autoSendRun.currentId() == null)) autoSend = false;
         int autoSendDelay = prefs.getInt("auto_send_delay", 2) * 1000;
 
         // Global auto-send rate limit (single chokepoint for Gemini, Wear,
         // RESPOND_VIA_MESSAGE, and any future auto-send origin). When hit, fall
         // through to manual review — the composer still opens prefilled, but
-        // doesn't fire the inject.js send sequence. Toast tells the user why.
-        if (autoSend && !AutoSendRateLimiter.allow()) {
+        // the page is not armed. Toast tells the user why. A re-injection of an already
+        // accepted request (page reload) does not count again.
+        if (autoSend && !autoSendRun.isAccepted() && !AutoSendRateLimiter.allow()) {
             Log.w(TAG, "Auto-send rate limit hit (" + AutoSendRateLimiter.recentCount()
                     + "/" + AutoSendRateLimiter.MAX_PER_WINDOW + " in window) — falling back to manual review");
             android.widget.Toast.makeText(this,
@@ -665,7 +698,10 @@ public class GVoiceWebViewActivity extends Activity {
                             + "/min) — review and send manually",
                     android.widget.Toast.LENGTH_LONG).show();
             autoSend = false;
+            autoSendRun.drop();
         }
+        // R9-R12: acceptance (PENDING): marker, countdown notification and bar.
+        if (autoSend) autoSend = autoSendRun.accept();
         // deliver M1: from here until the script clicks Send or gives up (bounded by
         // RegularSend.MAX_MS) a due scheduled job waits instead of loading a page over it.
         RegularSend.begin(System.currentTimeMillis(), autoSend);
@@ -683,15 +719,73 @@ public class GVoiceWebViewActivity extends Activity {
             String js = sb.toString();
             String jsonRecipient = jsonEncode(recipient);
             String jsonBody = jsonEncode(body != null ? body : "");
-            js += "\nvoice2sms(" + jsonRecipient + ", " + jsonBody + ", "
-                    + autoSend + ", " + autoSendDelay + ");";
+            // R9: voice2sms() only fills the compose; a voice auto-send is armed below and sent by
+            // v2sAutoSendFire when the native countdown ends.
+            js += "\nvoice2sms(" + jsonRecipient + ", " + jsonBody + ", false, " + autoSendDelay + ");";
+            if (autoSend) {
+                // The page's bridge calls carry this document's nonce (deliver sec-M1).
+                js += BridgeNonce.pageStatement(BRIDGE_NONCE.current());
+                js += "\nv2sAutoSendArm(" + jsonEncode(autoSendRun.currentId()) + ", "
+                        + jsonRecipient + ", " + jsonBody + ");";
+            }
 
             webView.evaluateJavascript(js, null);
             if (BuildConfig.DEBUG) Log.d(TAG, "Injected composer JS for recipient: " + recipient
                     + ", body=" + (body != null ? "[present]" : "null")
-                    + ", autoSend=" + autoSend + ", delay=" + autoSendDelay);
+                    + ", autoSend=" + autoSend);
         } catch (Exception e) {
             Log.e(TAG, "Failed to inject JS", e);
+        }
+    }
+
+    /**
+     * R9: the countdown of request {@code id} just ended (FIRED). The page clicks Send only through
+     * v2sAutoSendFire, and only when the gate holds: the id is still this Activity's current
+     * request, the page reported ready for the live nonce (no page start since), no scheduled send
+     * is running or covered, and the Activity is alive. Anything else is "Not sent".
+     */
+    private void fireAutoSend(String id) {
+        if (autoSendRun == null) return;
+        String ready = autoSendRun.readyNonce();
+        boolean readyForLiveNonce = ready != null && BRIDGE_NONCE.accepts(ready)
+                && OriginGuard.isTrustedGvUrl(mainFrameUrl);
+        boolean scheduledBusy = scheduledSend != null && (scheduledSend.isActive() || scheduledSend.isCovered());
+        if (!AutoSendGate.mayFire(true, autoSendRun.isCurrent(id), readyForLiveNonce, scheduledBusy,
+                isActivityAlive())) {
+            Log.d(TAG, "Auto-send fire refused by the gate");
+            autoSendRun.onFireRefused(id);
+            return;
+        }
+        webView.evaluateJavascript("v2sAutoSendFire(" + jsonEncode(id) + ");", null);
+    }
+
+    /** Phase 2.1: the Activity side of {@link AutoSendRun}; every WebView touch checks isActivityAlive(). */
+    private class AutoSendHost implements AutoSendRun.Host {
+        @Override
+        public void fire(String id) {
+            fireAutoSend(id);
+        }
+
+        @Override
+        public void stopped(String id, boolean undone) {
+            // R9/R11: the compose stays in the WebView for review. The request is released, so a
+            // later injectComposer finds no current id and never arms the page again.
+            if (!isActivityAlive()) return;
+            webView.evaluateJavascript("if(typeof v2sAutoSendDisarm==='function')v2sAutoSendDisarm("
+                    + jsonEncode(id) + ");", null);
+        }
+
+        @Override
+        public void bar(String text, boolean undo) {
+            if (autoSendBar == null) return;
+            if (text == null) {
+                autoSendBar.setVisibility(View.GONE);
+                return;
+            }
+            ((android.widget.TextView) autoSendBar.findViewById(R.id.autosend_bar_text)).setText(text);
+            autoSendBar.findViewById(R.id.autosend_bar_undo).setVisibility(undo ? View.VISIBLE : View.GONE);
+            autoSendBar.setVisibility(View.VISIBLE);
+            autoSendBar.bringToFront();
         }
     }
 
@@ -845,6 +939,8 @@ public class GVoiceWebViewActivity extends Activity {
         @Override
         public boolean beginCompose(String e164, String text) {
             if (!isActivityAlive()) return false;
+            // R9: a scheduled job taking the page ends a voice auto-send countdown ("Not sent").
+            if (autoSendRun != null) autoSendRun.end(AutoSendTexts.Ended.SCHEDULED);
             recipient = e164;
             body = text;
             injected = false;
@@ -1207,6 +1303,35 @@ public class GVoiceWebViewActivity extends Activity {
             return step;
         }
 
+        // ---- Phase 2.1 voice auto-send (R9): live nonce, trusted page, main thread ----
+
+        @JavascriptInterface
+        public void autoSendReady(String nonce, String id) {
+            if (!BRIDGE_NONCE.accepts(nonce) || !OriginGuard.isTrustedGvUrl(mainFrameUrl)) return;
+            runOnUiThread(() -> {
+                if (!isActivityAlive() || autoSendRun == null) return;
+                autoSendRun.onReady(nonce, id);
+            });
+        }
+
+        @JavascriptInterface
+        public void autoSendClicked(String nonce, String id) {
+            if (!BRIDGE_NONCE.accepts(nonce) || !OriginGuard.isTrustedGvUrl(mainFrameUrl)) return;
+            runOnUiThread(() -> {
+                if (!isActivityAlive() || autoSendRun == null) return;
+                autoSendRun.onClicked(id);
+            });
+        }
+
+        @JavascriptInterface
+        public void autoSendFailed(String nonce, String id, String reason) {
+            if (!BRIDGE_NONCE.accepts(nonce) || !OriginGuard.isTrustedGvUrl(mainFrameUrl)) return;
+            runOnUiThread(() -> {
+                if (!isActivityAlive() || autoSendRun == null) return;
+                autoSendRun.onFailed(id, reason);
+            });
+        }
+
         @JavascriptInterface
         public void onThreadDirectory(String nonce, String json) {
             if (!BRIDGE_NONCE.accepts(nonce) || !OriginGuard.isTrustedGvUrl(mainFrameUrl)) return;
@@ -1344,6 +1469,24 @@ public class GVoiceWebViewActivity extends Activity {
         public final String scheduledDraftStep(String nonce, String token, String boxText) {
             V2SBridge b = live.current();
             return b != null ? b.scheduledDraftStep(nonce, token, boxText) : "stop";
+        }
+
+        @JavascriptInterface
+        public final void autoSendReady(String nonce, String id) {
+            V2SBridge b = live.current();
+            if (b != null) b.autoSendReady(nonce, id);
+        }
+
+        @JavascriptInterface
+        public final void autoSendClicked(String nonce, String id) {
+            V2SBridge b = live.current();
+            if (b != null) b.autoSendClicked(nonce, id);
+        }
+
+        @JavascriptInterface
+        public final void autoSendFailed(String nonce, String id, String reason) {
+            V2SBridge b = live.current();
+            if (b != null) b.autoSendFailed(nonce, id, reason);
         }
 
         @JavascriptInterface
@@ -1637,6 +1780,8 @@ public class GVoiceWebViewActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (scheduledSend != null && scheduledSend.isCovered()) return;   // back is consumed while covered
+        // OD80: Back during PENDING/COUNTING is Undo; the compose stays for review.
+        if (autoSendRun != null && autoSendRun.undo()) return;
         finish();
     }
 
@@ -1666,6 +1811,8 @@ public class GVoiceWebViewActivity extends Activity {
         }
 
         composerProbeHandler.removeCallbacks(composerProbe);
+        // R9: destruction (also recreate()) ends a PENDING/COUNTING auto-send ("Not sent").
+        if (autoSendRun != null) autoSendRun.destroy();
         if (sendLaterHooks != null) sendLaterHooks.onDestroy();
         if (scheduledSend != null) scheduledSend.onDestroy();
 

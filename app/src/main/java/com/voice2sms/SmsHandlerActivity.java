@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.util.Log;
 import android.widget.Toast;
 
+import com.voice2sms.autosend.AutoSendPending;
 import com.voice2sms.nativecompose.NativeComposeLauncher;
 import com.voice2sms.nativecompose.NativeComposePrefs;
 import com.voice2sms.nativecompose.NativeRoute;
@@ -186,12 +187,13 @@ public class SmsHandlerActivity extends Activity {
         if (autoSend) {
             webIntent.putExtra(EXTRA_FORCE_AUTO_SEND, true);
             AutoSendAuth.attach(webIntent);
-            // Post "Sent" confirmation for non-Wear auto-sends (Gemini, RESPOND_VIA_MESSAGE).
-            // Wear-originated sends already get a notification from WearSmsListenerService.
-            if (!src.hasExtra("wear_request_id")) {
-                AutoSendNotifier.show(this, recipient, body);
-            }
+            // Phase 2.1 (R10): no "Sent" before launching; the WebView posts it after the click.
+            // The Wear request id lets the countdown replace Wear's pre-launch notification.
+            String wearRequestId = src.getStringExtra("wear_request_id");
+            if (wearRequestId != null) webIntent.putExtra("wear_request_id", wearRequestId);
         }
+        // R12: a Review/Edit tap from an auto-send notice settles its marker.
+        AutoSendPending.onReviewTap(this, src);
         // R2: after the AutoSendAuth check, route review composes to the native GV app when the
         // user chose it and every precondition holds. Auto-sends always stay here (D63, F23).
         NativeRoute.Decision route = NativeRoute.decide(nativeRouteInput(src, recipient, body));

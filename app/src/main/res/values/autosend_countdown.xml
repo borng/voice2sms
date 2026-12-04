@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phase 2.1 (R10): the in-activity countdown bar. -->
+<resources>
+    <string name="autosend_undo">Undo</string>
+</resources>
