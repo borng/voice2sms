@@ -9,6 +9,10 @@ import android.os.Bundle;
 import android.util.Log;
 import android.widget.Toast;
 
+import com.voice2sms.nativecompose.NativeComposeLauncher;
+import com.voice2sms.nativecompose.NativeComposePrefs;
+import com.voice2sms.nativecompose.NativeRoute;
+
 /**
  * Transparent activity that handles sms:/smsto: intents.
  * When launched from home screen (MAIN action), shows a prompt to set as default SMS app.
@@ -188,7 +192,60 @@ public class SmsHandlerActivity extends Activity {
                 AutoSendNotifier.show(this, recipient, body);
             }
         }
+        // R2: after the AutoSendAuth check, route review composes to the native GV app when the
+        // user chose it and every precondition holds. Auto-sends always stay here (D63, F23).
+        NativeRoute.Decision route = NativeRoute.decide(nativeRouteInput(src, recipient, body));
+        if (BuildConfig.DEBUG) Log.d(TAG, "SmsHandler route: " + route);
+        if (route.kind == NativeRoute.Kind.NATIVE) {
+            NativeComposeLauncher.start(this, route.e164, body, recipient);
+            finish();
+            return;
+        }
+        if (route.toastUser) {
+            String text = NativeRoute.toastText(route.reason);
+            if (text != null) Toast.makeText(getApplicationContext(), text, Toast.LENGTH_LONG).show();
+        }
         startActivity(webIntent);
         finish();
+    }
+
+    /**
+     * Inputs of {@link NativeRoute#decide}. Device probes run only when native is chosen, so the
+     * WebView-only path does no extra work. Scheduled sends never enter this activity (they open
+     * GVoiceWebViewActivity directly), so {@code scheduled} stays false here.
+     */
+    private NativeRoute.Input nativeRouteInput(Intent src, String recipient, String body) {
+        NativeRoute.Input in = new NativeRoute.Input();
+        in.openIn = NativeComposePrefs.getOpenIn(this);
+        boolean forceExtra;
+        try {
+            // F23: presence alone, valid token or not.
+            forceExtra = src.hasExtra(EXTRA_FORCE_AUTO_SEND);
+        } catch (RuntimeException e) {
+            forceExtra = true; // unreadable extras: keep it on the WebView path
+        }
+        in.hasForceAutoSendExtra = forceExtra;
+        in.scheduled = false;
+        in.reviewEntry = isReviewEntry(src);
+        in.recipients = recipient == null ? null : recipient.split("[,;]");
+        in.body = body;
+        if (NativeComposePrefs.NATIVE.equals(in.openIn)) {
+            in.screenOn = NativeComposeLauncher.screenOn(this);
+            in.unlocked = NativeComposeLauncher.unlocked(this);
+            in.a11yBound = NativeComposeLauncher.a11yBound(this);
+            in.gvInstalledEnabled = NativeComposeLauncher.gvInstalledEnabled(this);
+            in.account = NativeComposePrefs.getAccount(this);
+            in.breakerTripped = NativeComposeLauncher.breakerTripped(this);
+        }
+        return in;
+    }
+
+    /** sms:/smsto: VIEW or SENDTO (links, Gemini Modify/Edit). Shares and mms: are not. */
+    private static boolean isReviewEntry(Intent src) {
+        String action = src.getAction();
+        if (!Intent.ACTION_SENDTO.equals(action) && !Intent.ACTION_VIEW.equals(action)) return false;
+        Uri data = src.getData();
+        String scheme = data == null ? null : data.getScheme();
+        return "sms".equalsIgnoreCase(scheme) || "smsto".equalsIgnoreCase(scheme);
     }
 }

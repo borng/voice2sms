@@ -39,6 +39,12 @@
     <!-- sendlater:dl-privacy start: the two backup-rule attributes on the application element below
          (OD31) keep sendlater.db and the sendlater_* prefs out of backup and device transfer. -->
     <!-- sendlater:dl-privacy end -->
+    <!-- nativecompose:nc-route start: package visibility for the Google Voice installed/enabled
+         pre-flight and its versionCode (R2, OD65). -->
+    <queries>
+        <package android:name="com.google.android.apps.googlevoice" />
+    </queries>
+    <!-- nativecompose:nc-route end -->
     <application
         android:name=".Voice2SmsApplication"
         android:allowBackup="true"
