@@ -319,6 +319,9 @@ public final class ShareDriver {
         if (!isOwnDigits(to)) return takeover(); // F10: the driver's own write is gone
         Row row = qualifyingRow(s);
         if (row == null) return Step.NONE;
+        // OD101: GV lists "Send to <number>" at once and the contact's own row a moment later. The
+        // contact row carries the name the thread title is checked against, so give it time.
+        if (row.name == null && nowMs - stageStartMs < SEND_TO_WAIT_MS) return Step.NONE;
         rememberedName = row.name;
         state = State.PICKED;
         return click(Target.SUGGESTION_ROW, row.click, nowMs);
@@ -367,7 +370,8 @@ public final class ShareDriver {
         cleanupReason = reason;
         cleanupStepMs = nowMs;
         clearPhaseDone = !nextClicked; // the clear is for after Next only
-        clickPending = false;
+        // OD100: keep clickPending; the event for our own last click (often Next) can arrive after
+        // the first look that aborts, and must not read as a takeover mid-cleanup.
     }
 
     private Step abortNow(Reason reason, Snap s, long nowMs) {
@@ -487,11 +491,42 @@ public final class ShareDriver {
         if (label == null) return false;
         String t = label.trim();
         if (t.isEmpty()) return false;
-        if (rememberedName != null && t.equals(rememberedName.trim())) return true;
+        if (rememberedName != null && sameContactName(t, rememberedName)) return true;
         return e164 != null && e164.equals(PhoneNumbers.toE164(t, "US"));
     }
 
+    /**
+     * OD99: the suggestion row shows the phone's contact name ("Greg Born") while GV's thread title
+     * can show its own name for the same person ("Gregory Born"). Equal ignoring case, or the same
+     * number of words where the last words are equal and each other word is a prefix (3+ letters)
+     * of its counterpart. "Sam Doe" never matches "Alex Doe". Anything else is not confirmed.
+     */
+    static boolean sameContactName(String title, String rowName) {
+        if (title == null || rowName == null) return false;
+        String a = title.trim().toLowerCase(java.util.Locale.ROOT);
+        String b = rowName.trim().toLowerCase(java.util.Locale.ROOT);
+        if (a.isEmpty() || b.isEmpty()) return false;
+        if (a.equals(b)) return true;
+        String[] x = a.split("\\s+");
+        String[] y = b.split("\\s+");
+        if (x.length != y.length) return false;
+        int last = x.length - 1;
+        if (last > 0 && !x[last].equals(y[last])) return false;
+        for (int i = 0; i < x.length; i++) {
+            if (i == last && last > 0) continue;
+            String shorter = x[i].length() <= y[i].length() ? x[i] : y[i];
+            String longer = shorter == x[i] ? y[i] : x[i];
+            if (shorter.length() < 3 || !longer.startsWith(shorter)) return false;
+        }
+        return true;
+    }
+
+    /** OD101: how long a bare "Send to" row waits for the contact's own row after the To write. */
+    static final long SEND_TO_WAIT_MS = 500;
+
+    /** The first qualifying contact row (with a name); else the first qualifying "Send to" row. */
     private Row qualifyingRow(Snap s) {
+        Row bareRow = null;
         for (UiNode n : s.flat) {
             if (n.text == null || n.editable || !s.insideCollection(n) || s.inside(n, s.to)) continue;
             String t = n.text.trim();
@@ -500,9 +535,11 @@ public final class ShareDriver {
             if (e164 == null || !e164.equals(PhoneNumbers.toE164(number, "US"))) continue;
             UiNode click = s.clickable(n);
             if (click == null) continue;
-            return new Row(click, sendTo ? null : rowName(click, n));
+            String name = sendTo ? null : rowName(click, n);
+            if (name != null) return new Row(click, name);
+            if (bareRow == null) bareRow = new Row(click, null);
         }
-        return null;
+        return bareRow;
     }
 
     /** The row's first text that is not a number (the contact name), or null. */
