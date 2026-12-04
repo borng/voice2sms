@@ -2311,6 +2311,12 @@ function _v2sAsRecipientIs(phone) {
     var chips = scope ? scope.querySelectorAll(V2S_SCHEDULED_CHIP_SELECTOR) : [];
     if (chips.length !== 1) return false;
     var fields = _v2sSlChipDigits(chips[0]).split(',');
+    // Deliver (S22 AC8): once GV resolves the number to a contact, the chip shows only the name;
+    // the number survives in its remove button's aria-label (10 digits).
+    var buttons = chips[0].querySelectorAll('button[aria-label]');
+    for (var j = 0; j < buttons.length; j++) {
+        fields.push(String(buttons[j].getAttribute('aria-label') || '').replace(/\D/g, ''));
+    }
     for (var i = 0; i < fields.length; i++) {
         if (fields[i] && _v2sAsDigits(fields[i]) === want) return true;
     }
