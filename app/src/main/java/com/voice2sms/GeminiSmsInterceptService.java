@@ -13,6 +13,8 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.preference.PreferenceManager;
 
+import com.voice2sms.autosend.GeminiCachePolicy;
+import com.voice2sms.nativecompose.NativeComposeDriver;
 import com.voice2sms.sendlater.voice.logic.VoiceScreenSignature;
 import com.voice2sms.sendlater.voice.overlay.VoiceOverlayController;
 
@@ -67,8 +69,13 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     // Has its own debounce; never touches the Gemini cache or scan throttle.
     private final VoiceOverlayController voiceOverlay = new VoiceOverlayController();
 
+    // R12a: the connected instance, so SmsHandlerActivity's review SENDTO can consume the cache.
+    // Main thread only (set in onServiceConnected, cleared in onDestroy).
+    private static GeminiSmsInterceptService instance;
+
     @Override
     public void onServiceConnected() {
+        instance = this;
         AccessibilityServiceInfo info = getServiceInfo();
         if (info == null) info = new AccessibilityServiceInfo();
         info.eventTypes = AccessibilityEvent.TYPE_VIEW_CLICKED
@@ -84,6 +91,8 @@ public class GeminiSmsInterceptService extends AccessibilityService {
         setServiceInfo(info);
         Log.d(TAG, "GeminiSmsInterceptService connected");
         voiceOverlay.attach(this);
+        // Native compose (R3): the driver acts only while a drive it registered is live.
+        NativeComposeDriver.get().attach(this);
     }
 
     @Override
@@ -114,6 +123,9 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             }
             return;
         }
+
+        // Native compose (R3): a cheap no-op unless a drive is live; it never consumes the event.
+        NativeComposeDriver.get().onEvent(event);
 
         // Send Later (A3): Google Voice events go to the overlay controller, which only debounces
         // here. Other packages' window changes are forwarded only while an overlay is up, so it
@@ -366,29 +378,33 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     private String[] extractPhoneAndBody(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> textNodes =
                 root.findAccessibilityNodeInfosByViewId(RES_ACTION_CARD_TEXT);
-
-        String phoneNumber = null;
-        String messageBody = null;
-        boolean foundPhone = false;
-
+        List<String> texts = new java.util.ArrayList<>();
         for (AccessibilityNodeInfo node : textNodes) {
             CharSequence text = node.getText();
-            if (text == null) continue;
-            String textStr = text.toString();
+            texts.add(text != null ? text.toString() : null);
+        }
+        for (AccessibilityNodeInfo n : textNodes) n.recycle();
+        return pickPhoneAndBody(texts);
+    }
 
-            if (!foundPhone) {
-                Matcher m = PHONE_PATTERN.matcher(textStr);
-                if (m.find()) {
-                    phoneNumber = m.group();
-                    foundPhone = true;
-                }
-            } else if (messageBody == null) {
+    /**
+     * Pure core of {@link #extractPhoneAndBody}: the first text holding a +number is the phone;
+     * the body is the first later text that holds no phone number. Gemini's card can show the
+     * number twice (title and subtitle when there is no contact name, 2026-12 layout); the second
+     * copy must never become the body (deliver, S22 AC8).
+     */
+    static String[] pickPhoneAndBody(List<String> texts) {
+        String phoneNumber = null;
+        String messageBody = null;
+        for (String textStr : texts) {
+            if (textStr == null) continue;
+            Matcher m = PHONE_PATTERN.matcher(textStr);
+            if (phoneNumber == null) {
+                if (m.find()) phoneNumber = m.group();
+            } else if (messageBody == null && !m.find()) {
                 messageBody = textStr;
             }
         }
-
-        for (AccessibilityNodeInfo n : textNodes) n.recycle();
-
         if (phoneNumber == null) return null;
         return new String[]{phoneNumber, messageBody};
     }
@@ -459,6 +475,23 @@ public class GeminiSmsInterceptService extends AccessibilityService {
         }
     }
 
+    /**
+     * R12a (OD88): a review SENDTO reached SmsHandlerActivity. If it carries the cached recipient
+     * and body (Gemini's Modify/Edit), consume the cache and stop the watchdog so the unedited text
+     * can't be auto-sent. Called on the main thread; a no-op when the service isn't running.
+     */
+    static void onReviewSendto(String recipient, String body) {
+        GeminiSmsInterceptService svc = instance;
+        if (svc == null) return;
+        svc.consumeCacheOnReview(recipient, body);
+    }
+
+    private void consumeCacheOnReview(String recipient, String body) {
+        if (!GeminiCachePolicy.consumeOnReview(cachedPhone, cachedBody, recipient, body)) return;
+        Log.d(TAG, "Review SENDTO matches Gemini cache: consumed, watchdog stopped");
+        clearSmsCache();
+    }
+
     @Override
     public void onInterrupt() {
         Log.d(TAG, "GeminiSmsInterceptService interrupted");
@@ -467,6 +500,8 @@ public class GeminiSmsInterceptService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        if (instance == this) instance = null;
+        NativeComposeDriver.get().detach(this);
         voiceOverlay.detach();
         super.onDestroy();
     }

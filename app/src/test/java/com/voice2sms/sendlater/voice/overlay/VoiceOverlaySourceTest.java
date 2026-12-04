@@ -79,7 +79,7 @@ public class VoiceOverlaySourceTest {
     private static final String NOTIFICATION_BLOCK_SHA =
             "9ff11f8be278f41d89f057a0c3c5f79f650fdba2708b6f93cc3d2a5c56a2b221";
     private static final String GEMINI_PATH_SHA =
-            "ca9158e46560c84c11853d14b2a0b7c9ddaa7cf851f2edbe993408d01317b51a";
+            "3e3a4190eec741d6285d40c3af809bc74789bde9013d75fab484c107333e8984";
     private static final String SERVICE_INFO_SHA =
             "6e08862e86ec26f86a34f3c7b65799bc8a64b68b36d3db87a46cf704bc1bd483";
     private static final String CONFIG_XML_SHA =

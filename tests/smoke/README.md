@@ -34,9 +34,33 @@ Environment variables:
 | `SERIAL`     | none             | passed as `adb -s`                       |
 | `CLEANUP`    | `1`              | `0` = leave the typed body in the message box |
 | `CLEANUP_WAIT_SECS` | 30        | how long cleanup waits for the body to show up in the box |
+| `A11Y_BIND_SECS` | 10           | how long the exit check waits for voice2sms's accessibility service to bind |
+| `A11Y_LABEL` | `Voice2SMS`      | the service's label in `dumpsys accessibility` (the app label) |
 
 Exit codes: 0 pass, 1 crash detected, 2 setup problem, 3 no crash but the body text is
-still in the message box after cleanup.
+still in the message box after cleanup, 4 otherwise passed but voice2sms's accessibility
+service is not bound at the end (1 and 3 take precedence; the accessibility message is printed
+either way).
+
+**Accessibility service (OD71).** On Android 16 `am force-stop com.voice2sms` removes
+voice2sms's service from the `enabled_accessibility_services` secure setting, so before this
+guard every canary run silently turned off Gemini interception and Send Later. The script now:
+
+1. reads `enabled_accessibility_services` before the first force-stop;
+2. at exit, from an `EXIT` trap (pass, crash, cleanup failure, Ctrl-C / SIGTERM), if voice2sms's
+   service was in the saved value: adds voice2sms's entries back to the current value (other
+   apps' services are kept), sets `accessibility_enabled` to 1, launches voice2sms once
+   (`monkey -p com.voice2sms -c android.intent.category.LAUNCHER 1`) so the service binds, and
+   polls `dumpsys accessibility` for up to `A11Y_BIND_SECS`; the service counts as bound when its
+   label or component appears in the `Bound services:{...}` block (the `Enabled services` list
+   is not enough). If it is not bound it prints a `FAIL:` line with the manual fix (Settings >
+   Accessibility > Installed apps > Voice2SMS) and exits 4;
+3. if voice2sms's service was not enabled before the run, leaves the setting alone and does not
+   launch the app.
+
+`tests/smoke/test-sms-intent-selftest.sh` checks this logic on the host with a fake adb (no
+device): restore and bind, never binds (exit 4), not enabled before, crash run, another app's
+service kept, SIGTERM mid-run.
 
 **Windows adb.** Every adb output is passed through `tr -d '\r'`, so plain `adb.exe` (CRLF
 output) works from WSL with no wrapper. The installed-package check uses `pm list packages

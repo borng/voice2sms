@@ -16,8 +16,14 @@
 # platform-tools/adb.exe under /mnt/c/Users/* (WSL). CR is stripped from all
 # adb output, so plain Windows adb.exe works without a wrapper.
 #
+# force-stop also drops voice2sms's accessibility service on Android 16, so
+# the script saves enabled_accessibility_services first and puts it back at exit
+# (see "accessibility guard" below; A11Y_BIND_SECS, A11Y_LABEL).
+#
 # Exit 0 pass, 1 crash detected, 2 setup problem, 3 no crash but the
-# smoke-test text is still in the message box after cleanup.
+# smoke-test text is still in the message box after cleanup, 4 otherwise
+# passed but voice2sms's accessibility service is not bound at the end.
+# (1 and 3 win over 4; the accessibility FAIL line is printed either way.)
 
 set -euo pipefail
 
@@ -69,6 +75,94 @@ if ! grep -qx "package:${PKG}" <<<"$pkgs"; then
   echo "FAIL: ${PKG} not installed on device" >&2
   exit 2
 fi
+
+# ------------------------------------------------- accessibility guard (OD71)
+#
+# On Android 16 `am force-stop com.voice2sms` removes voice2sms's service from
+# enabled_accessibility_services, which silently turns off Gemini interception
+# and Send Later. Save the setting before the first force-stop; at exit (EXIT
+# trap: pass, failure, Ctrl-C) put voice2sms's entries back, launch the app
+# once so the service binds, and fail (exit 4) if dumpsys accessibility does
+# not list it as bound within A11Y_BIND_SECS. If voice2sms's service was not
+# enabled before the run, the script leaves the setting alone.
+
+A11Y_KEY=enabled_accessibility_services
+A11Y_BIND_SECS="${A11Y_BIND_SECS:-10}"
+A11Y_LABEL="${A11Y_LABEL:-Voice2SMS}"   # app label = service label in dumpsys
+
+a11y_get() {
+  local v
+  v="$(adbq shell settings get secure "$A11Y_KEY" 2>/dev/null || true)"
+  v="$(tail -n 1 <<<"$v")"
+  [ "$v" = "null" ] && v=""
+  printf '%s' "$v"
+}
+
+# voice2sms's entries in a colon-separated service list, one per line.
+a11y_ours_in() {
+  tr ':' '\n' <<<"$1" | grep -E "^${PKG//./\\.}/" || true
+}
+
+# 0 when the "Bound services:{...}" block of dumpsys accessibility (cut at
+# "Enabled services:", which also lists enabled-but-unbound services) names
+# voice2sms by label or component.
+a11y_bound() {
+  local dump bound
+  dump="$(adbq shell dumpsys accessibility 2>/dev/null || true)"
+  bound="$(awk '
+    /Bound services:/ { on = 1; $0 = substr($0, index($0, "Bound services:")) }
+    on { i = index($0, "Enabled services:"); if (i) { print substr($0, 1, i - 1); exit } print }
+  ' <<<"$dump")"
+  grep -qF "label=${A11Y_LABEL}," <<<"$bound" && return 0
+  grep -qF "label=${A11Y_LABEL}]" <<<"$bound" && return 0
+  grep -qF "${PKG}/" <<<"$bound"
+}
+
+a11y_saved="$(a11y_get)"
+a11y_ours="$(a11y_ours_in "$a11y_saved")"
+
+a11y_restore() {
+  local rc=$? current merged entry deadline
+  trap - EXIT
+  set +e
+  echo ""
+  if [ -z "$a11y_ours" ]; then
+    echo "Accessibility: ${PKG}'s service was not enabled before the run; left as is."
+    exit "$rc"
+  fi
+  current="$(a11y_get)"
+  merged="$current"
+  while IFS= read -r entry; do
+    [ -n "$entry" ] || continue
+    if ! tr ':' '\n' <<<"$merged" | grep -qxF "$entry"; then
+      merged="${merged:+${merged}:}${entry}"
+    fi
+  done <<<"$a11y_ours"
+  if [ "$merged" != "$current" ]; then
+    echo "Accessibility: force-stop removed ${PKG}'s service; restoring ${A11Y_KEY}"
+    # Single-quoted for the device shell (component names may hold '$').
+    adbq shell settings put secure "$A11Y_KEY" "'${merged}'" >/dev/null 2>&1
+    adbq shell settings put secure accessibility_enabled 1 >/dev/null 2>&1
+  fi
+  adbq shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+  deadline=$(( $(date +%s) + A11Y_BIND_SECS ))
+  while :; do
+    if a11y_bound; then
+      echo "Accessibility: OK — ${PKG}'s service is enabled and bound"
+      exit "$rc"
+    fi
+    [ "$(date +%s)" -ge "$deadline" ] && break
+    sleep 1
+  done
+  echo "FAIL: ${PKG}'s accessibility service is not bound ${A11Y_BIND_SECS}s after the run."
+  echo "      Gemini interception and Send Later stay OFF until it is. Turn it back on in"
+  echo "      Settings > Accessibility > Installed apps > ${A11Y_LABEL}, then rerun the canary."
+  [ "$rc" -eq 0 ] && rc=4
+  exit "$rc"
+}
+trap a11y_restore EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "Smoke test: ${ITERATIONS} iterations, ${WAIT_SECS}s window, recipient=${RECIPIENT}"
 

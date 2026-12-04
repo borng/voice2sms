@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- nativecompose:nc-driver-android (R3; N5, F27): toasts of the native Google Voice driver that are not
+     fallback reasons (those come from ShareDriver and carry no content). -->
+<resources>
+    <string name="nativecompose_drive_replaced">voice2sms stopped filling in the earlier Google Voice message: a new one started</string>
+</resources>

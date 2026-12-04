@@ -223,7 +223,7 @@ public class WearSmsListenerService extends WearableListenerService {
 
         Notification notif = new NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.sym_action_chat)
-                .setContentTitle("Sent via Google Voice")
+                .setContentTitle("Tap to send via Google Voice")
                 .setContentText(preview)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -332,6 +332,14 @@ public class WearSmsListenerService extends WearableListenerService {
             hist.offerLast(now);
             return true;
         }
+    }
+
+    /**
+     * Phase 2.1 (R10, OD92): the id {@link #postSendNotification} posts {@code requestId} under,
+     * so the phone's countdown notification for the same request replaces it.
+     */
+    public static int notificationIdFor(String requestId) {
+        return NOTIF_ID_BASE + (stableId(requestId) & NOTIF_SLOT_MASK);
     }
 
     private static int stableId(String requestId) {

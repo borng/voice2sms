@@ -2281,3 +2281,135 @@ function _v2sSlBubbleTime(n) {
     }
     return null;
 }
+
+// ── Voice auto-send delay (Phase 2.1, R9: OD74, OD76, OD78, OD84) ──────────
+//
+// voice2sms() fills a voice auto-send like a review compose (autoSend=false). The page is armed
+// with the native request id; native counts down (with Undo) once the page reports ready, and at
+// the deadline asks the page to fire. The fire is the one place here that clicks Send for a voice
+// auto-send: once, only for the armed id, only while the composer holds exactly the body and the
+// recipient is the request number. No retry. Never logs the number or the text.
+
+/** The armed request: {id, phone, body}, or null. Declared without an initializer (re-evaluation). */
+var _v2sAsArmed;
+/** Arm generation: a newer arm, a fire or a disarm stops the older arm's readiness poll. */
+var _v2sAsSeq;
+
+/** Digits of a number, without a leading US country code. */
+function _v2sAsDigits(s) {
+    var d = String(s || '').replace(/\D/g, '');
+    return d.length === 11 && d.charAt(0) === '1' ? d.substring(1) : d;
+}
+
+/** The page's one recipient is phone: the open thread's own id, else the single To chip's digits. */
+function _v2sAsRecipientIs(phone) {
+    var want = _v2sAsDigits(phone);
+    if (!want) return false;
+    var thread = _v2sSlThreadE164();
+    if (thread) return _v2sAsDigits(thread) === want;
+    var scope = _v2sSlRecipientChipScope();
+    var chips = scope ? scope.querySelectorAll(V2S_SCHEDULED_CHIP_SELECTOR) : [];
+    if (chips.length !== 1) return false;
+    var fields = _v2sSlChipDigits(chips[0]).split(',');
+    // Deliver (S22 AC8): once GV resolves the number to a contact, the chip shows only the name;
+    // the number survives in its remove button's aria-label (10 digits).
+    var buttons = chips[0].querySelectorAll('button[aria-label]');
+    for (var j = 0; j < buttons.length; j++) {
+        fields.push(String(buttons[j].getAttribute('aria-label') || '').replace(/\D/g, ''));
+    }
+    for (var i = 0; i < fields.length; i++) {
+        if (fields[i] && _v2sAsDigits(fields[i]) === want) return true;
+    }
+    return false;
+}
+
+/** The message box holds exactly body. */
+function _v2sAsComposerHolds(body) {
+    var el = _v2sSlComposer();
+    return !!el && typeof el.value === 'string' && body.length > 0 && el.value === body;
+}
+
+/** The page's V2SBridge, when it has the auto-send methods (else null). */
+function _v2sAsBridge() {
+    return typeof V2SBridge !== 'undefined' && V2SBridge && V2SBridge.autoSendReady ? V2SBridge : null;
+}
+
+/**
+ * Arms the page for request id and reports V2SBridge.autoSendReady(nonce, id) once the composer
+ * holds exactly body and the recipient is phone (polled, bounded). Never clicks anything.
+ */
+function v2sAutoSendArm(id, phone, body) {
+    _v2sAsSeq = (_v2sAsSeq || 0) + 1;
+    var seq = _v2sAsSeq;
+    var armed = { id: String(id), phone: String(phone || ''), body: String(body || '') };
+    _v2sAsArmed = armed;
+    var tries = 180;
+    function poll() {
+        if (_v2sAsSeq !== seq || _v2sAsArmed !== armed) return;
+        if (_v2sAsComposerHolds(armed.body) && _v2sAsRecipientIs(armed.phone)) {
+            console.log('[Voice2SMS] Auto-send: compose ready');
+            var b = _v2sAsBridge();
+            if (b) b.autoSendReady(_v2sBridgeNonce, armed.id);
+            return;
+        }
+        if (--tries <= 0) {
+            console.log('[Voice2SMS] Auto-send: compose did not become ready');
+            return;
+        }
+        setTimeout(poll, 250);
+    }
+    poll();
+}
+
+/** Undo: the page forgets request id (a later fire for it refuses). */
+function v2sAutoSendDisarm(id) {
+    if (_v2sAsArmed && _v2sAsArmed.id === String(id)) {
+        _v2sAsArmed = null;
+        _v2sAsSeq = (_v2sAsSeq || 0) + 1;
+    }
+}
+
+/**
+ * The countdown for request id ended: click Send once if the page was armed with id, the composer
+ * holds exactly the body, the recipient is the request number and Send is enabled now. Reports
+ * autoSendClicked or autoSendFailed. No retry.
+ */
+function v2sAutoSendFire(id) {
+    var a = _v2sAsArmed;
+    var b = _v2sAsBridge();
+    var nonce = _v2sBridgeNonce;
+    id = String(id);
+    function failed(reason) {
+        if (b) b.autoSendFailed(nonce, id, reason);
+    }
+    if (!a || a.id !== id) {
+        console.log('[Voice2SMS] Auto-send: not armed for this request, not sending');
+        failed('not_armed');
+        return;
+    }
+    _v2sAsArmed = null;
+    _v2sAsSeq = (_v2sAsSeq || 0) + 1;
+    if (!_v2sAsComposerHolds(a.body)) {
+        console.log('[Voice2SMS] Auto-send: message box changed, not sending');
+        // Final review S2: an empty box usually means the user tapped Send themselves.
+        var box = _v2sSlComposer();
+        failed(box && typeof box.value === 'string' && box.value === '' ? 'composer_empty' : 'composer_changed');
+        return;
+    }
+    if (!_v2sAsRecipientIs(a.phone)) {
+        console.log('[Voice2SMS] Auto-send: recipient changed, not sending');
+        failed('recipient_changed');
+        return;
+    }
+    var send = document.querySelector('button[aria-label*="Send"]');
+    if (!send || send.disabled === true
+            || (send.hasAttribute && send.hasAttribute('disabled'))
+            || send.getAttribute('aria-disabled') === 'true') {
+        console.log('[Voice2SMS] Could not find send button');
+        failed(send ? 'send_disabled' : 'no_send_button');
+        return;
+    }
+    console.log('[Voice2SMS] Clicking send');
+    send.click();
+    if (b) b.autoSendClicked(nonce, id);
+}

@@ -17,4 +17,13 @@
     <exclude domain="sharedpref" path="sendlater_a11y.xml" />
     <exclude domain="sharedpref" path="sendlater_switch.xml" />
     <exclude domain="sharedpref" path="sendlater_compose_diag.xml" />
+    <!-- nativecompose:nc-prefs-setting start (R1, F22, R6): the "Open SMS links in" choice and
+         account, and the native-compose diagnostics/breaker, stay on this phone. -->
+    <exclude domain="sharedpref" path="nativecompose_prefs.xml" />
+    <exclude domain="sharedpref" path="nativecompose_diag.xml" />
+    <!-- nativecompose:nc-prefs-setting end -->
+    <!-- nativecompose:as-countdown-wiring start (R12): the auto-send process-death marker
+         (recipient and text of a pending voice auto-send) stays on this phone. -->
+    <exclude domain="sharedpref" path="autosend_pending.xml" />
+    <!-- nativecompose:as-countdown-wiring end -->
 </full-backup-content>

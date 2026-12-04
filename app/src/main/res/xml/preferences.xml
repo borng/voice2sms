@@ -129,7 +129,44 @@
                     android:key="set_default_sms"
                     android:title="Set as default SMS app"
                     android:summary="Required to handle sms: links from other apps" />
+                <!-- nativecompose:nc-prefs-setting start (R1; OD48, F13, OD50): "Open SMS links in",
+                     its account and (native only) the accessibility service. Not persistent: the
+                     keys live in nativecompose_prefs (backup-excluded), via NativeComposePrefs. -->
+                <Preference
+                    android:key="nativecompose_open_in"
+                    android:title="@string/nativecompose_open_in_title"
+                    android:persistent="false" />
+                <Preference
+                    android:key="nativecompose_account"
+                    android:title="@string/nativecompose_account_title"
+                    android:persistent="false"
+                    app:isPreferenceVisible="false" />
+                <Preference
+                    android:key="nativecompose_accessibility"
+                    android:title="@string/nativecompose_accessibility_title"
+                    android:persistent="false"
+                    app:isPreferenceVisible="false" />
+                <!-- nativecompose:nc-prefs-setting end -->
             </PreferenceCategory>
+
+            <!-- autosend:as-countdown-core start (R7; D72, OD72, OD73, OD83, OD91): delay with Undo on
+                 voice auto-sends. Default SharedPreferences; the scheduled path keeps auto_send_delay.
+                 The duration row is not persistent: SettingsActivity stores it as an int via
+                 SendCountdownPrefs. -->
+            <PreferenceCategory android:title="@string/autosend_settings_category">
+                <SwitchPreferenceCompat
+                    android:key="voice_send_delay_enabled"
+                    android:title="@string/autosend_delay_enabled_title"
+                    android:summaryOn="@string/autosend_delay_enabled_summary_on"
+                    android:summaryOff="@string/autosend_delay_enabled_summary_off"
+                    android:defaultValue="true" />
+                <Preference
+                    android:key="voice_send_delay_s"
+                    android:title="@string/autosend_delay_seconds_title"
+                    android:dependency="voice_send_delay_enabled"
+                    android:persistent="false" />
+            </PreferenceCategory>
+            <!-- autosend:as-countdown-core end -->
         </PreferenceScreen>
 
         <PreferenceScreen

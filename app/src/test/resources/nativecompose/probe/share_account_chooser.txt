@@ -1,0 +1,34 @@
+===== DUMP windows=4
+WINDOW id=592 type=-1 layer=3 active=false focused=false title=null pkg=other.app bounds=[952,1970][1087,2105] display=0
+WINDOW id=9 type=3 layer=2 active=false focused=false title="<w10> <w3>"(14) pkg=com.android.systemui bounds=[0,2181][1080,2316] display=0
+WINDOW id=8 type=3 layer=1 active=false focused=false title=null pkg=com.android.systemui bounds=[0,0][1080,75] display=0
+WINDOW id=674 type=1 layer=0 active=true focused=true title=null pkg=com.google.android.apps.googlevoice bounds=[27,497][1053,1759] display=0
+android.widget.FrameLayout id=null b=[27,497][1053,1759] acts=[4,8,40,1020036,]
+ android.widget.LinearLayout id=null unimportant b=[95,722][985,1534] acts=[4,8,40,1020036,]
+  android.widget.FrameLayout id=null unimportant b=[95,722][985,1534] acts=[4,8,40,1020036,]
+   android.widget.FrameLayout id=com.google.android.apps.googlevoice:id/action_bar_root unimportant b=[95,722][985,1534] acts=[4,8,40,1020036,]
+    android.widget.FrameLayout id=android:id/content unimportant b=[95,722][985,1534] acts=[4,8,40,1020036,]
+     android.support.v7.widget.LinearLayoutCompat id=com.google.android.apps.googlevoice:id/parentPanel unimportant b=[95,722][985,1534] acts=[4,8,40,1020036,]
+      android.widget.FrameLayout id=com.google.android.apps.googlevoice:id/customPanel unimportant b=[95,722][985,1534] acts=[4,8,40,1020036,]
+       android.widget.FrameLayout id=com.google.android.apps.googlevoice:id/custom unimportant b=[95,722][985,1534] acts=[4,8,40,1020036,]
+        android.widget.FrameLayout id=null pane="Choose account"(14) b=[95,722][985,1534] acts=[4,8,40,1020036,]
+         android.support.v7.widget.RecyclerView id=com.google.android.apps.googlevoice:id/accounts coll=4 b=[95,722][985,1534] acts=[1,4,8,40,1020036,1020037,]
+          android.widget.LinearLayout id=null CLICK item=0 b=[95,722][985,925] acts=[1,4,8,10,40,1020036,]
+           android.widget.ImageView id=com.google.android.apps.googlevoice:id/account_view_image unimportant b=[163,767][276,880] acts=[4,8,40,1020036,]
+           android.widget.LinearLayout id=null unimportant b=[321,771][731,875] acts=[4,8,40,1020036,]
+            android.widget.TextView id=com.google.android.apps.googlevoice:id/account_view_title text="<w1> <w1>"(3) b=[321,771][390,823] acts=[4,8,40,100,200,20000,1020036,]
+            android.widget.TextView id=com.google.android.apps.googlevoice:id/account_view_subtitle text="<w3>"(23) b=[321,834][731,875] acts=[4,8,40,100,200,20000,1020036,]
+          android.widget.LinearLayout id=null CLICK item=1 b=[95,925][985,1128] acts=[1,4,8,10,40,1020036,]
+           android.widget.ImageView id=com.google.android.apps.googlevoice:id/account_view_image unimportant b=[163,970][276,1083] acts=[4,8,40,1020036,]
+           android.widget.LinearLayout id=null unimportant b=[321,974][663,1078] acts=[4,8,40,1020036,]
+            android.widget.TextView id=com.google.android.apps.googlevoice:id/account_view_title text="<w4> <w4>"(9) b=[321,974][521,1026] acts=[4,8,40,100,200,20000,1020036,]
+            android.widget.TextView id=com.google.android.apps.googlevoice:id/account_view_subtitle text="<w3>"(18) b=[321,1037][663,1078] acts=[4,8,40,100,200,20000,1020036,]
+          android.widget.LinearLayout id=null CLICK item=2 b=[95,1128][985,1331] acts=[1,4,8,10,40,1020036,]
+           android.widget.ImageView id=com.google.android.apps.googlevoice:id/account_view_image unimportant b=[163,1173][276,1286] acts=[4,8,40,1020036,]
+           android.widget.LinearLayout id=null unimportant b=[321,1177][641,1281] acts=[4,8,40,1020036,]
+            android.widget.TextView id=com.google.android.apps.googlevoice:id/account_view_title text="<w4> <w4>"(9) b=[321,1177][521,1229] acts=[4,8,40,100,200,20000,1020036,]
+            android.widget.TextView id=com.google.android.apps.googlevoice:id/account_view_subtitle text="<w3>"(19) b=[321,1240][641,1281] acts=[4,8,40,100,200,20000,1020036,]
+          android.widget.RelativeLayout id=null CLICK item=3 b=[95,1331][985,1534] acts=[1,4,8,10,40,1020036,]
+           android.widget.ImageView id=com.google.android.apps.googlevoice:id/account_view_image unimportant b=[163,1376][276,1489] acts=[4,8,40,1020036,]
+           android.widget.TextView id=com.google.android.apps.googlevoice:id/account_view_title text="<w4> more…"(10) b=[321,1408][917,1456] acts=[4,8,40,100,200,20000,1020036,]
+===== END
