@@ -2,11 +2,10 @@ package com.voice2sms;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.Notification;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -25,11 +24,13 @@ import java.util.regex.Pattern;
 /**
  * Monitors Gemini's SMS compose overlay and intercepts the Send button tap.
  *
- * Strategy (revised after testing):
- *   - The SMS card Send button returns null source on TYPE_VIEW_CLICKED
- *   - So we CACHE phone+body when the SMS card appears (TYPE_WINDOW_STATE_CHANGED
- *     and TYPE_WINDOW_CONTENT_CHANGED)
- *   - When a null-source Button click occurs with cached data, we fire the intent
+ * Strategy (OD106, v2.1.1):
+ *   - CACHE phone+body while the SMS card is on screen (Send button + a +number line;
+ *     TYPE_WINDOW_STATE_CHANGED and TYPE_WINDOW_CONTENT_CHANGED)
+ *   - Send tap (matched by resource id) fires the intent with the cached or scanned data
+ *   - Voice "Yes": Gemini's own send fails and it shows a toast; that toast, soon after the
+ *     card was on screen, fires the intent. A card that just goes away never sends.
+ *   - Modify sends its own review SENDTO, which consumes the cache (R12a)
  *
  * Requires one-time ADB setup to block Gemini's direct SMS:
  *   adb shell pm revoke com.google.android.googlequicksearchbox android.permission.SEND_SMS
@@ -44,8 +45,6 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     // Resource IDs from Gemini's FloatyActivity
     private static final String RES_SEND_BUTTON =
             GEMINI_PACKAGE + ":id/assistant_robin_lockscreen_compatible_action_card_button_element";
-    private static final String RES_TITLE_TEXT =
-            GEMINI_PACKAGE + ":id/assistant_robin_floaty_title_text";
     private static final String RES_ACTION_CARD_TEXT =
             GEMINI_PACKAGE + ":id/assistant_robin_action_card_text";
 
@@ -59,11 +58,6 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     private long cachedTimestamp = 0;
     private long lastScanTimestamp = 0;
     private static final long SCAN_THROTTLE_MS = 500;
-
-    // Watchdog: fires if cache is populated but no click/SENDTO consumed it
-    private final Handler watchdogHandler = new Handler(Looper.getMainLooper());
-    private static final long WATCHDOG_DELAY_MS = 4000; // 4 seconds after last cache update
-    private final Runnable watchdogRunnable = this::checkVoiceConfirmPath;
 
     // Send Later on the native Google Voice thread screen (A3: same service, same toggle).
     // Has its own debounce; never touches the Gemini cache or scan throttle.
@@ -108,15 +102,18 @@ public class GeminiSmsInterceptService extends AccessibilityService {
                     + " text=" + event.getText()
                     + " class=" + event.getClassName()
                     + " cached=" + hasCachedSmsData());
-            // If we see a Toast/notification while SMS data is cached,
-            // Gemini likely tried SmsManager and got denied.
-            // Fire our intent to handle it.
-            if (hasCachedSmsData() && GEMINI_PACKAGE.equals(
-                    eventPkg != null ? eventPkg.toString() : "")) {
-                long msSinceSendto = System.currentTimeMillis()
-                        - SmsHandlerActivity.lastSendtoTimestamp;
-                if (msSinceSendto > 2000) {
-                    Log.d(TAG, "Gemini notification with cached data — voice confirm path");
+            // OD106: the voice "Yes" is Gemini's own failed send (its SEND_SMS is blocked), shown
+            // as a toast soon after the cached card was on screen. A card that only goes away
+            // (Back, Home) never sends.
+            if (eventPkg != null && GEMINI_PACKAGE.equals(eventPkg.toString())) {
+                long now = System.currentTimeMillis();
+                boolean isToast = !(event.getParcelableData() instanceof Notification);
+                boolean yes = GeminiCardPolicy.isVoiceYes(true, isToast, hasCachedSmsData(),
+                        now - cachedTimestamp, now - SmsHandlerActivity.lastSendtoTimestamp);
+                Log.d(TAG, "Gemini notification event: toast=" + isToast
+                        + " cached=" + hasCachedSmsData() + " yes=" + yes);
+                if (yes) {
+                    Log.d(TAG, "Gemini toast after the SMS card: voice confirm path");
                     fireSendIntent(cachedPhone, cachedBody);
                     clearSmsCache();
                 }
@@ -145,43 +142,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             CharSequence className = event.getClassName();
             if (BuildConfig.DEBUG) Log.d(TAG, "WINDOW_STATE_CHANGED: class=" + className
                     + " cached=" + hasCachedSmsData());
-            // If the Gemini overlay dismisses while we have cached SMS data
-            // and no recent SENDTO (i.e. Edit button wasn't tapped), this
-            // likely means voice-confirm "Yes" triggered SmsManager directly.
-            // Fire our intent to catch that path.
-            if (hasCachedSmsData()) {
-                long msSinceSendto = System.currentTimeMillis()
-                        - SmsHandlerActivity.lastSendtoTimestamp;
-                if (msSinceSendto > 2000) {
-                    // Check if the SMS card is still visible
-                    AccessibilityNodeInfo root = getRootInActiveWindow();
-                    boolean cardStillVisible = false;
-                    if (root != null) {
-                        try {
-                            List<AccessibilityNodeInfo> titleNodes =
-                                    root.findAccessibilityNodeInfosByViewId(RES_TITLE_TEXT);
-                            for (AccessibilityNodeInfo n : titleNodes) {
-                                CharSequence t = n.getText();
-                                if (t != null && (t.toString().contains("Text")
-                                        || t.toString().contains("SMS")
-                                        || t.toString().contains("Message"))) {
-                                    cardStillVisible = true;
-                                }
-                                n.recycle();
-                            }
-                        } finally {
-                            root.recycle();
-                        }
-                    }
-                    Log.d(TAG, "Card still visible: " + cardStillVisible);
-                    if (!cardStillVisible) {
-                        Log.d(TAG, "SMS card disappeared with cached data — voice confirm path");
-                        fireSendIntent(cachedPhone, cachedBody);
-                        clearSmsCache();
-                        return;
-                    }
-                }
-            }
+            // OD106: a card that goes away never sends by itself (a "Yes" is caught by its toast).
             // Fall through to cache scan
         }
 
@@ -222,24 +183,11 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             } finally {
                 source.recycle();
             }
-        } else {
-            // Null source — could be the Send OR Edit button.
-            // Guard: if SmsHandlerActivity just received a SENDTO (within 2s),
-            // the Edit button already handled it — skip to avoid double-fire.
-            CharSequence className = event.getClassName();
-            long msSinceSendto = System.currentTimeMillis()
-                    - SmsHandlerActivity.lastSendtoTimestamp;
-            if ("android.widget.Button".equals(className != null ? className.toString() : "")
-                    && hasCachedSmsData()
-                    && msSinceSendto > 2000) {
-                isSmsCardSend = true;
-                Log.d(TAG, "Null-source Button click with cached data, no recent SENDTO ("
-                        + msSinceSendto + "ms ago) — treating as Send");
-            } else {
-                Log.d(TAG, "Null-source click, class=" + className
-                        + " cached=" + hasCachedSmsData()
-                        + " msSinceSendto=" + msSinceSendto);
-            }
+        } else if (BuildConfig.DEBUG) {
+            // OD106: a null-source click is never treated as Send (Modify and other card buttons
+            // can arrive this way); only the Send button's resource id or the "Yes" toast send.
+            Log.d(TAG, "Null-source click, class=" + event.getClassName()
+                    + " cached=" + hasCachedSmsData());
         }
 
         if (isSmsCardSend) {
@@ -251,18 +199,6 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             } else {
                 // No cached data — try reading the tree right now
                 Log.d(TAG, "Send matched but no cached data — scanning tree directly");
-                handleSendButtonFromTree();
-            }
-        } else if (source == null
-                && "android.widget.Button".equals(
-                        event.getClassName() != null ? event.getClassName().toString() : "")
-                && !isSmsCardSend) {
-            // Null-source Button click that wasn't matched above — try scanning
-            // the tree as last resort (the card might still be visible)
-            long msSinceSendto = System.currentTimeMillis()
-                    - SmsHandlerActivity.lastSendtoTimestamp;
-            if (msSinceSendto > 2000) {
-                Log.d(TAG, "Last-resort scan for null-source Button click");
                 handleSendButtonFromTree();
             }
         }
@@ -277,39 +213,22 @@ public class GeminiSmsInterceptService extends AccessibilityService {
         if (root == null) return;
 
         try {
-            // Look for a title that indicates SMS/text
-            List<AccessibilityNodeInfo> titleNodes =
-                    root.findAccessibilityNodeInfosByViewId(RES_TITLE_TEXT);
-            if (titleNodes.isEmpty()) return;
+            // OD106: Gemini 17.78+ has no card title; the card is its Send button plus a +number.
+            List<AccessibilityNodeInfo> sendNodes =
+                    root.findAccessibilityNodeInfosByViewId(RES_SEND_BUTTON);
+            boolean sendButtonPresent = !sendNodes.isEmpty();
+            for (AccessibilityNodeInfo n : sendNodes) n.recycle();
+            if (!sendButtonPresent) return;
 
-            CharSequence titleText = titleNodes.get(0).getText();
-            for (AccessibilityNodeInfo n : titleNodes) n.recycle();
+            List<String> texts = cardTexts(root);
+            if (!GeminiCardPolicy.isSmsCard(true, texts)) return;
 
-            if (titleText == null) return;
-            String title = titleText.toString();
-
-            // Match various SMS-related titles Gemini shows
-            boolean isSmsCard = title.contains("Text Message")
-                    || title.contains("Text")
-                    || title.contains("SMS")
-                    || title.contains("Message");
-
-            if (!isSmsCard) return;
-
-            // Extract phone + body
-            String[] data = extractPhoneAndBody(root);
-            if (data != null && data[0] != null) {
-                cachedPhone = data[0];
-                cachedBody = data[1];
-                cachedTimestamp = System.currentTimeMillis();
-                if (BuildConfig.DEBUG) Log.d(TAG, "Cached SMS card: title=\"" + title
-                        + "\" phone=" + cachedPhone + " body=" + cachedBody);
-                // Reset watchdog — fires WATCHDOG_DELAY_MS after last cache update.
-                // If voice "Yes" triggers SmsManager (which produces no accessibility
-                // events), the watchdog will detect the card is gone and fire our intent.
-                watchdogHandler.removeCallbacks(watchdogRunnable);
-                watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_DELAY_MS);
-            }
+            String[] data = pickPhoneAndBody(texts);
+            cachedPhone = data[0];
+            cachedBody = data[1];
+            cachedTimestamp = System.currentTimeMillis();
+            if (BuildConfig.DEBUG) Log.d(TAG, "Cached SMS card: phone=" + cachedPhone
+                    + " body=" + cachedBody);
         } finally {
             root.recycle();
         }
@@ -376,6 +295,11 @@ public class GeminiSmsInterceptService extends AccessibilityService {
      *   [3] "Hello"                  (body — first text after phone)
      */
     private String[] extractPhoneAndBody(AccessibilityNodeInfo root) {
+        return pickPhoneAndBody(cardTexts(root));
+    }
+
+    /** The card's assistant_robin_action_card_text lines, in traversal order. */
+    private static List<String> cardTexts(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> textNodes =
                 root.findAccessibilityNodeInfosByViewId(RES_ACTION_CARD_TEXT);
         List<String> texts = new java.util.ArrayList<>();
@@ -384,7 +308,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             texts.add(text != null ? text.toString() : null);
         }
         for (AccessibilityNodeInfo n : textNodes) n.recycle();
-        return pickPhoneAndBody(texts);
+        return texts;
     }
 
     /**
@@ -418,67 +342,12 @@ public class GeminiSmsInterceptService extends AccessibilityService {
         cachedPhone = null;
         cachedBody = null;
         cachedTimestamp = 0;
-        watchdogHandler.removeCallbacks(watchdogRunnable);
-    }
-
-    /**
-     * Watchdog: fires WATCHDOG_DELAY_MS after the last cache update.
-     * If cache is still populated (no click handler consumed it),
-     * check whether the SMS card is still visible. If gone, the user
-     * likely voice-confirmed "Yes" and Gemini tried SmsManager (blocked).
-     * Fire our intent to handle it.
-     */
-    private void checkVoiceConfirmPath() {
-        if (!hasCachedSmsData()) {
-            Log.d(TAG, "Watchdog: cache already consumed, skipping");
-            return;
-        }
-
-        long msSinceSendto = System.currentTimeMillis()
-                - SmsHandlerActivity.lastSendtoTimestamp;
-        if (msSinceSendto <= 2000) {
-            Log.d(TAG, "Watchdog: recent SENDTO (" + msSinceSendto + "ms ago), skipping");
-            return;
-        }
-
-        // Check if the SMS card is still visible
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        boolean cardStillVisible = false;
-        if (root != null) {
-            try {
-                List<AccessibilityNodeInfo> titleNodes =
-                        root.findAccessibilityNodeInfosByViewId(RES_TITLE_TEXT);
-                for (AccessibilityNodeInfo n : titleNodes) {
-                    CharSequence t = n.getText();
-                    if (t != null && (t.toString().contains("Text")
-                            || t.toString().contains("SMS")
-                            || t.toString().contains("Message"))) {
-                        cardStillVisible = true;
-                    }
-                    n.recycle();
-                }
-            } finally {
-                root.recycle();
-            }
-        }
-
-        if (BuildConfig.DEBUG) Log.d(TAG, "Watchdog: card visible=" + cardStillVisible);
-
-        if (!cardStillVisible) {
-            Log.d(TAG, "Watchdog: SMS card gone with unconsumed cache — voice confirm path");
-            fireSendIntent(cachedPhone, cachedBody);
-            clearSmsCache();
-        } else {
-            // Card still visible — user hasn't acted yet, reschedule
-            Log.d(TAG, "Watchdog: card still visible, rescheduling");
-            watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_DELAY_MS);
-        }
     }
 
     /**
      * R12a (OD88): a review SENDTO reached SmsHandlerActivity. If it carries the cached recipient
-     * and body (Gemini's Modify/Edit), consume the cache and stop the watchdog so the unedited text
-     * can't be auto-sent. Called on the main thread; a no-op when the service isn't running.
+     * and body (Gemini's Modify/Edit), consume the cache so the unedited text
+     * can't be auto-sent by a later "Yes" toast. Called on the main thread; a no-op when the service isn't running.
      */
     static void onReviewSendto(String recipient, String body) {
         GeminiSmsInterceptService svc = instance;
@@ -488,7 +357,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
 
     private void consumeCacheOnReview(String recipient, String body) {
         if (!GeminiCachePolicy.consumeOnReview(cachedPhone, cachedBody, recipient, body)) return;
-        Log.d(TAG, "Review SENDTO matches Gemini cache: consumed, watchdog stopped");
+        Log.d(TAG, "Review SENDTO matches Gemini cache: consumed");
         clearSmsCache();
     }
 

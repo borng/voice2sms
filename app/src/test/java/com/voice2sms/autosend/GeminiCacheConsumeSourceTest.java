@@ -111,7 +111,7 @@ public class GeminiCacheConsumeSourceTest {
     }
 
     @Test
-    public void service_asksPolicyWithItsCache_thenClearsCacheAndWatchdog() throws IOException {
+    public void service_asksPolicyWithItsCache_thenClearsCache() throws IOException {
         String src = code(SERVICE);
         int at = src.indexOf("GeminiCachePolicy.consumeOnReview(");
         assertTrue("GeminiSmsInterceptService must ask GeminiCachePolicy.consumeOnReview (R12a)",
@@ -122,9 +122,9 @@ public class GeminiCacheConsumeSourceTest {
         boolean clearsViaHelper = method.contains("clearSmsCache()")
                 && clearSmsCacheClearsEverything(src);
         boolean clearsInline = method.matches("(?s).*cachedPhone\\s*=\\s*null.*")
-                && method.matches("(?s).*cachedBody\\s*=\\s*null.*")
-                && method.matches("(?s).*removeCallbacks\\s*\\(\\s*watchdogRunnable\\s*\\).*");
-        assertTrue("when the policy says so, clear cachedPhone/cachedBody and cancel the watchdog",
+                && method.matches("(?s).*cachedBody\\s*=\\s*null.*");
+        // OD106: the watchdog is gone; clearing the cache is what stops a later "Yes" toast.
+        assertTrue("when the policy says so, clear cachedPhone/cachedBody",
                 clearsViaHelper || clearsInline);
     }
 
@@ -162,8 +162,7 @@ public class GeminiCacheConsumeSourceTest {
     private static boolean clearSmsCacheClearsEverything(String src) {
         String m = AutoSendWiringSourceTest.javaMethod(src, "(?m)^\\s*private\\s+void\\s+clearSmsCache\\s*\\(");
         return m.matches("(?s).*cachedPhone\\s*=\\s*null.*")
-                && m.matches("(?s).*cachedBody\\s*=\\s*null.*")
-                && m.matches("(?s).*removeCallbacks\\s*\\(\\s*watchdogRunnable\\s*\\).*");
+                && m.matches("(?s).*cachedBody\\s*=\\s*null.*");
     }
 
     /** Index of the ')' matching the '(' at {@code open}. */
