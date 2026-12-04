@@ -378,29 +378,33 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     private String[] extractPhoneAndBody(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> textNodes =
                 root.findAccessibilityNodeInfosByViewId(RES_ACTION_CARD_TEXT);
-
-        String phoneNumber = null;
-        String messageBody = null;
-        boolean foundPhone = false;
-
+        List<String> texts = new java.util.ArrayList<>();
         for (AccessibilityNodeInfo node : textNodes) {
             CharSequence text = node.getText();
-            if (text == null) continue;
-            String textStr = text.toString();
+            texts.add(text != null ? text.toString() : null);
+        }
+        for (AccessibilityNodeInfo n : textNodes) n.recycle();
+        return pickPhoneAndBody(texts);
+    }
 
-            if (!foundPhone) {
-                Matcher m = PHONE_PATTERN.matcher(textStr);
-                if (m.find()) {
-                    phoneNumber = m.group();
-                    foundPhone = true;
-                }
-            } else if (messageBody == null) {
+    /**
+     * Pure core of {@link #extractPhoneAndBody}: the first text holding a +number is the phone;
+     * the body is the first later text that holds no phone number. Gemini's card can show the
+     * number twice (title and subtitle when there is no contact name, 2026-12 layout); the second
+     * copy must never become the body (deliver, S22 AC8).
+     */
+    static String[] pickPhoneAndBody(List<String> texts) {
+        String phoneNumber = null;
+        String messageBody = null;
+        for (String textStr : texts) {
+            if (textStr == null) continue;
+            Matcher m = PHONE_PATTERN.matcher(textStr);
+            if (phoneNumber == null) {
+                if (m.find()) phoneNumber = m.group();
+            } else if (messageBody == null && !m.find()) {
                 messageBody = textStr;
             }
         }
-
-        for (AccessibilityNodeInfo n : textNodes) n.recycle();
-
         if (phoneNumber == null) return null;
         return new String[]{phoneNumber, messageBody};
     }
