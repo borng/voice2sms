@@ -78,12 +78,13 @@ public class VoiceOverlaySourceTest {
     // SENDTO to this package and attaches the AutoSendAuth token when auto-send is on; nothing else.
     // Both re-pinned by OD106 (v2.1.1): Gemini 17.78+ has no card title; the card is cached by its
     // Send button + a +number line (GeminiCardPolicy), the voice "Yes" fires only on a Gemini toast
-    // soon after the card, and the card-gone / watchdog / null-source-click sends are removed. The
+    // soon after the card [OD107: toast trigger removed, voice Yes not intercepted], and the
+    // card-gone / watchdog / null-source-click sends are removed. The
     // Gemini path now ends at clearSmsCache() (checkVoiceConfirmPath no longer exists).
     private static final String NOTIFICATION_BLOCK_SHA =
-            "2300aa0c27753f6f5619f6ed1f2a9e90216da9dd0b52f2ce78911841309c83ed";
+            "e956f034d5223bb42ed8e2085c080de9d17c1c531566c92bdd781b38392ac5eb";
     private static final String GEMINI_PATH_SHA =
-            "019f2bd5ae2fc6d93ffe8d9a3c70c208a13fbe95ef5fcd6223a1e12b3201442e";
+            "ff7b13958e34b8a354a78e5d8727a51224422eaa815fa173f73d315e9aadb197";
     private static final String SERVICE_INFO_SHA =
             "6e08862e86ec26f86a34f3c7b65799bc8a64b68b36d3db87a46cf704bc1bd483";
     private static final String CONFIG_XML_SHA =

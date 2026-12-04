@@ -2,7 +2,6 @@ package com.voice2sms;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
-import android.app.Notification;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -28,8 +27,9 @@ import java.util.regex.Pattern;
  *   - CACHE phone+body while the SMS card is on screen (Send button + a +number line;
  *     TYPE_WINDOW_STATE_CHANGED and TYPE_WINDOW_CONTENT_CHANGED)
  *   - Send tap (matched by resource id) fires the intent with the cached or scanned data
- *   - Voice "Yes": Gemini's own send fails and it shows a toast; that toast, soon after the
- *     card was on screen, fires the intent. A card that just goes away never sends.
+ *   - Voice "Yes" is NOT intercepted (OD107): Gemini closes the card exactly as Back or Home
+ *     would, and its failed-send message stays inside its own window. A card that goes away
+ *     never sends; the user taps Send.
  *   - Modify sends its own review SENDTO, which consumes the cache (R12a)
  *
  * Requires one-time ADB setup to block Gemini's direct SMS:
@@ -102,22 +102,8 @@ public class GeminiSmsInterceptService extends AccessibilityService {
                     + " text=" + event.getText()
                     + " class=" + event.getClassName()
                     + " cached=" + hasCachedSmsData());
-            // OD106: the voice "Yes" is Gemini's own failed send (its SEND_SMS is blocked), shown
-            // as a toast soon after the cached card was on screen. A card that only goes away
-            // (Back, Home) never sends.
-            if (eventPkg != null && GEMINI_PACKAGE.equals(eventPkg.toString())) {
-                long now = System.currentTimeMillis();
-                boolean isToast = !(event.getParcelableData() instanceof Notification);
-                boolean yes = GeminiCardPolicy.isVoiceYes(true, isToast, hasCachedSmsData(),
-                        now - cachedTimestamp, now - SmsHandlerActivity.lastSendtoTimestamp);
-                Log.d(TAG, "Gemini notification event: toast=" + isToast
-                        + " cached=" + hasCachedSmsData() + " yes=" + yes);
-                if (yes) {
-                    Log.d(TAG, "Gemini toast after the SMS card: voice confirm path");
-                    fireSendIntent(cachedPhone, cachedBody);
-                    clearSmsCache();
-                }
-            }
+            // OD107: nothing here sends. Gemini's failed send after a voice "Yes" is text inside
+            // its own window, not a toast, so voice "Yes" is not intercepted; tap Send instead.
             return;
         }
 
@@ -142,7 +128,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             CharSequence className = event.getClassName();
             if (BuildConfig.DEBUG) Log.d(TAG, "WINDOW_STATE_CHANGED: class=" + className
                     + " cached=" + hasCachedSmsData());
-            // OD106: a card that goes away never sends by itself (a "Yes" is caught by its toast).
+            // OD106/OD107: a card that goes away never sends by itself.
             // Fall through to cache scan
         }
 
@@ -185,7 +171,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             }
         } else if (BuildConfig.DEBUG) {
             // OD106: a null-source click is never treated as Send (Modify and other card buttons
-            // can arrive this way); only the Send button's resource id or the "Yes" toast send.
+            // can arrive this way); only the Send button's resource id sends.
             Log.d(TAG, "Null-source click, class=" + event.getClassName()
                     + " cached=" + hasCachedSmsData());
         }
@@ -347,7 +333,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     /**
      * R12a (OD88): a review SENDTO reached SmsHandlerActivity. If it carries the cached recipient
      * and body (Gemini's Modify/Edit), consume the cache so the unedited text
-     * can't be auto-sent by a later "Yes" toast. Called on the main thread; a no-op when the service isn't running.
+     * isn't sent by a later tap. Called on the main thread; a no-op when the service isn't running.
      */
     static void onReviewSendto(String recipient, String body) {
         GeminiSmsInterceptService svc = instance;
