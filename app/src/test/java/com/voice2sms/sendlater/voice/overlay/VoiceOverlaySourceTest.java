@@ -57,11 +57,14 @@ public class VoiceOverlaySourceTest {
             "input_field_container", "attach_media_button", "camera_button", "list", "message_text",
             "message_time", "messagelist_avatar",
             // LIVE-F1 (device recon 2026-11-05): recipient chip on the new-conversation screen.
-            "chip"));
+            "chip",
+            // LIVE-F16 / D66 (gv-compose-probe, GV 4051257): the Compose thread host (R46, R51).
+            "voice_thread_host_container"));
 
     /** Ids this node needs (signature, tab/chip anchor, bubble list). */
     private static final List<String> REQUIRED_NAMES = Arrays.asList(
-            "toolbar_title", "send_message_text", "send_message_button", "input_message_container", "list");
+            "toolbar_title", "send_message_text", "send_message_button", "input_message_container", "list",
+            "voice_thread_host_container");
 
     /** Gemini ids in GeminiSmsInterceptService at baseline (main @ 7fa8184). */
     private static final Set<String> GEMINI_ID_NAMES = new TreeSet<>(Arrays.asList(
@@ -162,6 +165,21 @@ public class VoiceOverlaySourceTest {
         int i = 0;
         while ((i = hay.indexOf(needle, i)) >= 0) { n++; i += needle.length(); }
         return n;
+    }
+
+    /**
+     * OD53: the one voice/overlay file other than ScreenNodes that walks children (getChild): the
+     * Compose reader. Fails when there is none or several.
+     */
+    private static Path composeReaderFile() throws IOException {
+        List<Path> walkers = new ArrayList<>();
+        for (Path p : javaUnder(SENDLATER)) {
+            if (p.getFileName().toString().equals("ScreenNodes.java")) continue;
+            if (stripStrings(stripComments(read(p))).contains("getChild(")) walkers.add(p);
+        }
+        assertEquals("OD53: tree walking lives in exactly one Compose reader class: " + walkers, 1, walkers.size());
+        assertTrue("the Compose reader lives in voice/overlay", walkers.get(0).startsWith(OVERLAY));
+        return walkers.get(0);
     }
 
     // ------------------------------------------------------------------ interfaces
@@ -277,8 +295,19 @@ public class VoiceOverlaySourceTest {
         assertTrue("skips work while the screen is off", code.contains("isInteractive("));
         assertTrue("recycles nodes", code.contains(".recycle()"));
         assertFalse("no upward walks", code.contains("getParent("));
-        assertTrue("R40: at most one getChild( (the bubble list rows), never a full-tree walk",
-                count(stripStrings(code), "getChild(") <= 1);
+        // OD53 (authorized edit of the R40 pin): tree walking happens only inside the Compose reader
+        // class, bounded (depth <= 40, <= 300 nodes); everywhere else at most one getChild( (the
+        // legacy bubble list rows), never a full-tree walk.
+        Path reader = composeReaderFile();
+        StringBuilder rest = new StringBuilder();
+        for (Path p : overlayFiles()) {
+            if (!p.equals(reader)) rest.append(stripComments(read(p))).append('\n');
+        }
+        assertTrue("R40: outside the Compose reader at most one getChild( (the bubble list rows)",
+                count(stripStrings(rest.toString()), "getChild(") <= 1);
+        String walk = stripStrings(stripComments(read(reader)));
+        assertTrue("OD53: the Compose walk is depth-bounded at 40", walk.matches("(?s).*=\\s*40\\s*;.*"));
+        assertTrue("OD53: the Compose walk is bounded at 300 nodes", walk.matches("(?s).*=\\s*300\\s*;.*"));
         assertFalse("no lastScanTimestamp reuse", code.contains("lastScanTimestamp"));
     }
 

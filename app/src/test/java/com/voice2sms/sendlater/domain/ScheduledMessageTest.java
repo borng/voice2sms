@@ -88,7 +88,9 @@ public class ScheduledMessageTest {
                         "CANCELED", "SELF_PREEMPTED", "EXPIRED", "FAILED")),
                 names(ScheduledMessage.Status.values()));
         assertEquals(new HashSet<>(Arrays.asList("NATIVE_GV", "WEBVIEW")), names(ScheduledMessage.Source.values()));
-        assertEquals(new HashSet<>(Arrays.asList("EXACT", "TIMESTAMP", "DEVICE_ONLY")), names(Watermark.Quality.values()));
+        // OD52 (gv-compose-signature): NOT_READ for Compose captures, classified like DEVICE_ONLY.
+        assertEquals(new HashSet<>(Arrays.asList("EXACT", "TIMESTAMP", "DEVICE_ONLY", "NOT_READ")),
+                names(Watermark.Quality.values()));
         assertEquals(new HashSet<>(Arrays.asList("IN", "OUT")), names(ThreadEvent.Direction.values()));
         assertEquals(new HashSet<>(Arrays.asList("SMS", "MMS", "CALL", "VOICEMAIL")), names(ThreadEvent.Kind.values()));
         assertEquals(new HashSet<>(Arrays.asList("R0", "R1", "R2", "R3")), names(Rung.values()));

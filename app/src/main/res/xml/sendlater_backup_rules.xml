@@ -16,4 +16,5 @@
     <exclude domain="sharedpref" path="sendlater_retention.xml" />
     <exclude domain="sharedpref" path="sendlater_a11y.xml" />
     <exclude domain="sharedpref" path="sendlater_switch.xml" />
+    <exclude domain="sharedpref" path="sendlater_compose_diag.xml" />
 </full-backup-content>

@@ -1,0 +1,28 @@
+# Synthetic Google Voice Compose thread-screen fixture (R46-R51, AC21, OD59).
+# Structure follows the probe description in the master spec (section J); every text
+# and description below is made up (no real names, numbers, counts or lengths).
+# Format read by UiNode.parseDump: one node per line; depth = leading spaces / 2; the first line
+# with depth 0 is the root (the voice_thread_host_container node, flagged not visible-to-user).
+# After the class name, fields are separated by " | ":
+#   text=<s>  desc=<s>      absent = null; "text=" with nothing after it = "" (empty string)
+#   flags=<list>            comma list of: visible, editable, scrollable
+#   actions=<list>          comma list of hex action ids (0x..); clickable = has 0x10 (OD59)
+#   bounds=<l>,<t>,<r>,<b>  screen pixels
+#   coll=<rows>,<cols>      the node has collectionInfo (the bubble list)
+# Lines starting with "#" and blank lines are ignored.
+# new_thread_rawnumber: new thread to a raw number; empty, non-scrollable list (OD54). Expected HIGH.
+android.widget.FrameLayout | bounds=0,0,1080,2340
+  android.view.View | flags=visible | bounds=0,0,1080,2340
+    android.view.View | flags=visible | bounds=0,90,1080,250
+      android.view.View | desc=Back | actions=0x10,0x40 | flags=visible | bounds=0,110,130,230
+      android.widget.ImageView | flags=visible | bounds=140,120,240,220
+      android.widget.TextView | text=(555) 010-0199 | flags=visible | bounds=260,130,700,210
+      android.view.View | desc=Voice call | actions=0x10,0x40 | flags=visible | bounds=800,110,920,230
+      android.view.View | desc=More options | actions=0x10,0x40 | flags=visible | bounds=940,110,1060,230
+    android.view.View | coll=0,1 | flags=visible | bounds=0,250,1080,2050
+    android.view.View | flags=visible | bounds=0,2050,1080,2200
+      android.view.View | desc=Attach | actions=0x10,0x40 | flags=visible | bounds=20,2070,140,2180
+      android.widget.EditText | text= | actions=0x1,0x10,0x20000,0x200000 | flags=visible,editable | bounds=160,2070,900,2180
+      android.widget.TextView | text=Text message | flags=visible | bounds=180,2095,600,2155
+      android.view.View | actions=0x40 | flags=visible | bounds=920,2070,1060,2180
+        android.widget.TextView | text=SMS | flags=visible | bounds=950,2100,1030,2150

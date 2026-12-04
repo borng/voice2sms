@@ -6,6 +6,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.accessibility.AccessibilityNodeInfo;
 
+import com.voice2sms.sendlater.voice.logic.ComposeThreadMatcher;
+import com.voice2sms.sendlater.voice.logic.ConversationChanged;
 import com.voice2sms.sendlater.voice.logic.VoiceScreenSignature;
 
 import java.util.ArrayList;
@@ -17,6 +19,12 @@ import java.util.List;
  * fresh root and looks nodes up with findAccessibilityNodeInfosByViewId for the {@link VoiceOverlayIds}
  * only; every node is recycled before the call returns. Nothing is walked beyond the direct rows
  * of the bubble list. Safe on any thread (accessibility node calls are binder IPC).
+ *
+ * <p>Two readers (R46): the legacy id reader above, and, when the legacy composer id is absent and
+ * the allowlisted {@link VoiceOverlayIds#THREAD_HOST} is present, the {@link ComposeScreenReader}
+ * (bounded structural walk, worker thread only: on the main thread a Compose read answers "no
+ * screen"). {@link #read()} never walks: it flags {@link Reading#composeHost} so the caller runs
+ * {@link #readCompose()} on the worker.
  */
 final class ScreenNodes implements VoiceNodeAccessor {
 
@@ -29,20 +37,36 @@ final class ScreenNodes implements VoiceNodeAccessor {
         final Rect anchor;
         /** False when the bubble list can still scroll towards newer rows. */
         final boolean atNewest;
+        /** Legacy NONE, but the Compose thread host is there: run {@link #readCompose()} on the worker. */
+        final boolean composeHost;
+        /** This reading came from the Compose reader (R49: no bubbles, no group-title heuristic). */
+        final boolean fromCompose;
 
         Reading(VoiceScreenSignature.Level level, String title, String draft, Rect anchor, boolean atNewest) {
+            this(level, title, draft, anchor, atNewest, false, false);
+        }
+
+        Reading(VoiceScreenSignature.Level level, String title, String draft, Rect anchor, boolean atNewest,
+                boolean composeHost, boolean fromCompose) {
             this.level = level;
             this.title = title;
             this.draft = draft;
             this.anchor = anchor;
             this.atNewest = atNewest;
+            this.composeHost = composeHost;
+            this.fromCompose = fromCompose;
         }
     }
 
+    /** Pause before the read-back of a draft write (OD57). */
+    static final long READ_BACK_MS = 300L;
+
     private final AccessibilityService service;
+    private final ComposeScreenReader compose;
 
     ScreenNodes(AccessibilityService service) {
         this.service = service;
+        this.compose = new ComposeScreenReader(service.getApplicationContext());
     }
 
     /** The Voice root of the active window, or null (the caller recycles it). */
@@ -135,7 +159,9 @@ final class ScreenNodes implements VoiceNodeAccessor {
             VoiceScreenSignature.Level level = VoiceScreenSignature.classify(title != null, chips.size(),
                     field != null, send != null, VoiceScreenSignature.VOICE_PACKAGE);
             if (level != VoiceScreenSignature.Level.HIGH) {
-                return new Reading(level, null, null, null, false);
+                // R46: no legacy composer, but the Compose thread host: the worker reads it.
+                boolean host = field == null && hasThreadHost(root);
+                return new Reading(level, null, null, null, false, host, false);
             }
             Rect anchor = null;
             container = find(root, VoiceOverlayIds.INPUT_CONTAINER);
@@ -168,6 +194,10 @@ final class ScreenNodes implements VoiceNodeAccessor {
         AccessibilityNodeInfo n = null;
         try {
             n = find(root, VoiceOverlayIds.TOOLBAR_TITLE);
+            if (n == null) {
+                ComposeThreadMatcher.Result m = composeMatch(root);
+                if (m != null) return m.isHigh() ? m.title : null;
+            }
             return titleText(n, n == null ? chipTexts(root) : Collections.<String>emptyList());
         } catch (RuntimeException e) {
             return null;
@@ -183,6 +213,10 @@ final class ScreenNodes implements VoiceNodeAccessor {
         AccessibilityNodeInfo n = null;
         try {
             n = find(root, VoiceOverlayIds.SEND_TEXT);
+            if (n == null) {
+                ComposeThreadMatcher.Result m = composeMatch(root);
+                if (m != null) return m.isHigh() ? m.draft : null;
+            }
             return draftOf(n);
         } catch (RuntimeException e) {
             return null;
@@ -231,6 +265,118 @@ final class ScreenNodes implements VoiceNodeAccessor {
             return false;
         } finally {
             recycle(n);
+            root.recycle();
+        }
+    }
+
+    // ------------------------------------------------------------------ Compose thread screen (R46-R49)
+
+    /** True when the allowlisted Compose thread host is in the active window. */
+    private static boolean hasThreadHost(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo host = find(root, VoiceOverlayIds.THREAD_HOST);
+        if (host == null) return false;
+        host.recycle();
+        return true;
+    }
+
+    /**
+     * The Compose match of this root, or null when this is not a Compose screen (the legacy
+     * composer id is there, or the thread host is not). NONE on the main thread.
+     */
+    private ComposeThreadMatcher.Result composeMatch(AccessibilityNodeInfo root) {
+        AccessibilityNodeInfo field = find(root, VoiceOverlayIds.SEND_TEXT);
+        if (field != null) {
+            field.recycle();
+            return null;
+        }
+        AccessibilityNodeInfo host = find(root, VoiceOverlayIds.THREAD_HOST);
+        if (host == null) return null;
+        try {
+            return compose.read(host);
+        } finally {
+            host.recycle();
+        }
+    }
+
+    /**
+     * Worker only: the tab/chip reading of the Compose thread screen (R46-R48), or null when Voice
+     * is not the active window. A NONE reading when the host is missing or the matcher says NONE.
+     */
+    Reading readCompose() {
+        AccessibilityNodeInfo root = voiceRoot();
+        if (root == null) return null;
+        try {
+            ComposeThreadMatcher.Result m = composeMatch(root);
+            if (m == null || !m.isHigh()) {
+                return new Reading(VoiceScreenSignature.Level.NONE, null, null, null, false, false, true);
+            }
+            Rect anchor = null;
+            if (m.anchor != null) {
+                anchor = new Rect(m.anchor[0], m.anchor[1], m.anchor[2], m.anchor[3]);
+                if (anchor.isEmpty()) anchor = null;
+            }
+            return new Reading(VoiceScreenSignature.Level.HIGH, m.title, m.draft, anchor, m.atNewest, false, true);
+        } catch (RuntimeException e) {
+            return null;
+        } finally {
+            root.recycle();
+        }
+    }
+
+    /**
+     * R48/OD57: compare and write on one screen reading (legacy ids, else the Compose composer),
+     * then read back after {@link #READ_BACK_MS}. Callers run it on the worker.
+     */
+    @Override public DraftWrite replaceDraft(String expectedTitle, String expectedDraft, String newText) {
+        String text = newText == null ? "" : newText;
+        DraftWrite failed = text.isEmpty() ? DraftWrite.CLEAR_FAILED : DraftWrite.NOT_RESTORED;
+        DraftWrite written = writeOnce(expectedTitle, expectedDraft, text, failed);
+        if (written != DraftWrite.OK) return written;
+        try {
+            Thread.sleep(READ_BACK_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return failed;
+        }
+        return VoiceNodeAccessor.readBack(this, expectedTitle, text) ? DraftWrite.OK : failed;
+    }
+
+    /** OK = written; CHANGED = nothing written (screen differs); {@code failed} = the write failed. */
+    private DraftWrite writeOnce(String expectedTitle, String expectedDraft, String text, DraftWrite failed) {
+        AccessibilityNodeInfo root = voiceRoot();
+        if (root == null) return DraftWrite.CHANGED;
+        AccessibilityNodeInfo title = null;
+        AccessibilityNodeInfo field = null;
+        AccessibilityNodeInfo host = null;
+        try {
+            field = find(root, VoiceOverlayIds.SEND_TEXT);
+            if (field == null) {
+                host = find(root, VoiceOverlayIds.THREAD_HOST);
+                if (host == null) return DraftWrite.CHANGED;
+                return compose.write(host, expectedTitle, expectedDraft, text, failed);
+            }
+            title = find(root, VoiceOverlayIds.TOOLBAR_TITLE);
+            String liveTitle = titleText(title, title == null ? chipTexts(root) : Collections.<String>emptyList());
+            String liveDraft = draftOf(field);
+            if (liveTitle == null || liveDraft == null
+                    || ConversationChanged.check(expectedTitle, expectedDraft, liveTitle, liveDraft).isChanged()) {
+                return DraftWrite.CHANGED;
+            }
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            boolean ok;
+            try {
+                ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+            } catch (RuntimeException e) {
+                ok = false;
+            }
+            return ok ? DraftWrite.OK : failed;
+        } catch (RuntimeException e) {
+            return DraftWrite.CHANGED;
+        } finally {
+            recycle(title);
+            recycle(field);
+            recycle(host);
             root.recycle();
         }
     }

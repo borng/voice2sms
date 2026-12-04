@@ -8,8 +8,18 @@ import java.util.Objects;
  */
 public final class Watermark {
 
-    /** EXACT: server id known; TIMESTAMP: newest message time known; DEVICE_ONLY: capture clock only. */
-    public enum Quality { EXACT, TIMESTAMP, DEVICE_ONLY }
+    /**
+     * EXACT: server id known; TIMESTAMP: newest message time known; DEVICE_ONLY: capture clock only;
+     * NOT_READ: capture clock only because the screen's bubbles could not be read at all (native GV
+     * Compose thread screen, OD52). NOT_READ is classified like DEVICE_ONLY, but it never counts as
+     * "nothing seen" (an empty conversation), so an empty pre-send read holds instead of sending.
+     */
+    public enum Quality { EXACT, TIMESTAMP, DEVICE_ONLY, NOT_READ }
+
+    /** True for the capture-clock-only qualities (DEVICE_ONLY and NOT_READ, OD52). */
+    public static boolean isCaptureClockOnly(Quality q) {
+        return q == Quality.DEVICE_ONLY || q == Quality.NOT_READ;
+    }
 
     private final Quality quality;
     private final String newestServerId;

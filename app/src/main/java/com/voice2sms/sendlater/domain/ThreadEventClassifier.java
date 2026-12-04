@@ -90,7 +90,7 @@ public final class ThreadEventClassifier {
      */
     static boolean counts(Watermark wm, long createdAt, ThreadEvent e) {
         long t = e.getTimeMs();
-        if (wm == null || wm.getQuality() == Watermark.Quality.DEVICE_ONLY) {
+        if (wm == null || Watermark.isCaptureClockOnly(wm.getQuality())) {
             long captured = wm == null ? createdAt : wm.getCapturedAtDevice();
             return e.isInbound()
                     ? t >= captured - DEVICE_ONLY_MARGIN_MS

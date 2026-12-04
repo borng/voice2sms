@@ -30,7 +30,7 @@ public final class EarlyHoldFilter {
     public static List<ThreadEvent> newInbound(List<ThreadEvent> rows, Watermark wm, long createdAt) {
         List<ThreadEvent> out = new ArrayList<>();
         if (rows == null || rows.isEmpty()) return out;
-        boolean timed = wm != null && wm.getQuality() != Watermark.Quality.DEVICE_ONLY && wm.getNewestTs() != null;
+        boolean timed = wm != null && !Watermark.isCaptureClockOnly(wm.getQuality()) && wm.getNewestTs() != null;
         if (timed) {
             long ts = wm.getNewestTs();
             int anchor = -1;

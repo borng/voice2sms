@@ -47,14 +47,30 @@ public final class VoiceDraftSnapshot {
      */
     public static VoiceDraftSnapshot capture(VoiceNodeAccessor nodes, long nowMs, TimeZone zone,
                                              List<String> contacts, List<String> directory) {
+        return capture(nodes, nowMs, zone, contacts, directory, false);
+    }
+
+    /**
+     * As {@link #capture(VoiceNodeAccessor, long, TimeZone, List, List)}; with {@code bubblesNotRead}
+     * (the Compose thread screen, R49) no bubble is read and the watermark is
+     * {@link Watermark.Quality#NOT_READ} at the capture time (OD52).
+     */
+    public static VoiceDraftSnapshot capture(VoiceNodeAccessor nodes, long nowMs, TimeZone zone,
+                                             List<String> contacts, List<String> directory,
+                                             boolean bubblesNotRead) {
         if (nodes == null) return null;
         String title = nodes.readTitle();
         if (title == null || title.trim().isEmpty()) return null;
         String draft = nodes.readDraft();
         if (draft == null || draft.isEmpty()) return null;
-        List<String> bubbles = nodes.readBubbleDescriptions();
-        if (bubbles == null) bubbles = Collections.emptyList();
-        Watermark wm = VoiceBubbleParser.bubbleWatermark(bubbles, nowMs, zone);
+        Watermark wm;
+        if (bubblesNotRead) {
+            wm = new Watermark(Watermark.Quality.NOT_READ, null, null, null, nowMs, null);
+        } else {
+            List<String> bubbles = nodes.readBubbleDescriptions();
+            if (bubbles == null) bubbles = Collections.emptyList();
+            wm = VoiceBubbleParser.bubbleWatermark(bubbles, nowMs, zone);
+        }
         RecipientResolver.Resolution r = RecipientResolver.resolve(title, contacts, directory);
         return new VoiceDraftSnapshot(title, draft, nowMs, wm, r.getCandidates(),
                 r.getKind() == RecipientResolver.Kind.RESOLVED);
