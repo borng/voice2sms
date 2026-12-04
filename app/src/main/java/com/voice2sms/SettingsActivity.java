@@ -10,6 +10,7 @@ import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
@@ -19,7 +20,10 @@ import androidx.preference.PreferenceManager;
 import androidx.preference.PreferenceScreen;
 import androidx.preference.SwitchPreferenceCompat;
 
+import java.util.ArrayList;
 import java.util.List;
+
+import com.voice2sms.nativecompose.NativeComposePrefs;
 
 import com.voice2sms.sendlater.SendLaterSettings;
 import com.voice2sms.sendlater.a11y.A11yWarning;
@@ -50,6 +54,8 @@ public class SettingsActivity extends AppCompatActivity
 
     private static final int REQUEST_ACCOUNT_PICKER = 3001;
     private static final int REQUEST_DEFAULT_SMS = 3002;
+    /** nativecompose:nc-prefs-setting (R1, F13): account chooser for the native account. */
+    private static final int REQUEST_NATIVE_ACCOUNT = 3003;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -114,6 +120,9 @@ public class SettingsActivity extends AppCompatActivity
         private SendLaterSettingsController sendLater;
         /** Send Later "Battery" row (R38, R43); summary and indicator icon refreshed in onResume. */
         private static final String KEY_SENDLATER_BATTERY = "sendlater_battery";
+        /** Default SMS group rows of "Open SMS links in" (R1, OD48); keys stored via NativeComposePrefs. */
+        private static final String KEY_NATIVE_OPEN_IN = "nativecompose_open_in";
+        private static final String KEY_NATIVE_ACCOUNT = "nativecompose_account";
 
         /** The Scheduled messages card (R35a), root page only. */
         static final String KEY_SCHEDULED_CARD = "home_scheduled_card";
@@ -163,6 +172,22 @@ public class SettingsActivity extends AppCompatActivity
             if (defaultSmsBtn != null) {
                 defaultSmsBtn.setOnPreferenceClickListener(pref -> {
                     requestDefaultSms();
+                    return true;
+                });
+            }
+
+            // "Open SMS links in" (R1; OD48, F13): choice and native account; live in onResume
+            Preference openIn = findPreference(KEY_NATIVE_OPEN_IN);
+            if (openIn != null) {
+                openIn.setOnPreferenceClickListener(pref -> {
+                    showOpenInChoice();
+                    return true;
+                });
+            }
+            Preference nativeAccount = findPreference(KEY_NATIVE_ACCOUNT);
+            if (nativeAccount != null) {
+                nativeAccount.setOnPreferenceClickListener(pref -> {
+                    chooseNativeAccount();
                     return true;
                 });
             }
@@ -286,6 +311,7 @@ public class SettingsActivity extends AppCompatActivity
             if (defaultSms != null) {
                 updateDefaultSmsStatus(defaultSms);
             }
+            refreshNativeCompose();
             Preference fullScreen = findPreference(SetupChecks.KEY_FULL_SCREEN_ROW);
             if (fullScreen != null && fullScreen.isVisible()) {
                 fullScreen.setSummary(SetupChecks.live(requireContext())
@@ -324,6 +350,7 @@ public class SettingsActivity extends AppCompatActivity
             SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(c);
             // D59 / OD44: one list of required items decides which rows need attention.
             SetupChecks.Probes probes = SetupChecks.live(c);
+            boolean nativeChosen = NativeComposePrefs.isNativeChosen(c);
 
             Preference sendLaterRow = findPreference(KEY_GROUP_SEND_LATER);
             if (sendLaterRow != null) {
@@ -381,11 +408,131 @@ public class SettingsActivity extends AppCompatActivity
             for (String key : GROUP_KEYS) {
                 Preference row = findPreference(key);
                 if (row == null) continue;
-                List<SetupChecks.Item> missing = SetupChecks.missing(probes, key);
-                row.setWidgetLayoutResource(missing.isEmpty()
-                        ? R.layout.sendlater_home_chevron : R.layout.sendlater_setup_warn);
-                if (!missing.isEmpty()) row.setSummary(SetupChecks.needsSummary(c, missing));
+                List<SetupChecks.Item> missing = SetupChecks.missing(probes, key, nativeChosen);
+                // R1 (OD47, F13): the "Open SMS links in" row lives in the Default SMS group
+                List<String> extra = KEY_GROUP_DEFAULT_SMS.equals(key)
+                        ? nativeComposeNeeds(c) : new ArrayList<>();
+                boolean attention = !missing.isEmpty() || !extra.isEmpty();
+                row.setWidgetLayoutResource(attention
+                        ? R.layout.sendlater_setup_warn : R.layout.sendlater_home_chevron);
+                if (attention) row.setSummary(needsSummary(c, missing, extra));
             }
+        }
+
+        /** "Needs: ..." words for "Open SMS links in": not chosen, or native with no account. */
+        private static List<String> nativeComposeNeeds(android.content.Context c) {
+            List<String> out = new ArrayList<>();
+            String openIn = NativeComposePrefs.getOpenIn(c);
+            if (openIn == null) {
+                out.add(c.getString(R.string.nativecompose_needs_choice));
+            } else if (NativeComposePrefs.needsAttention(openIn, NativeComposePrefs.getAccount(c))) {
+                out.add(c.getString(R.string.nativecompose_needs_account));
+            }
+            return out;
+        }
+
+        /** SetupChecks.needsSummary plus extra words (same "Needs: a, b" string). */
+        private static String needsSummary(android.content.Context c, List<SetupChecks.Item> items,
+                                           List<String> extra) {
+            if (extra.isEmpty()) return SetupChecks.needsSummary(c, items);
+            StringBuilder sb = new StringBuilder();
+            for (SetupChecks.Item item : items) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(c.getString(item.labelRes));
+            }
+            for (String e : extra) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(e);
+            }
+            return c.getString(R.string.sendlater_setup_needs, sb.toString());
+        }
+
+        /**
+         * R1 (OD48, F13, OD50): the Default SMS group's "Open SMS links in" rows, re-read from
+         * NativeComposePrefs on every resume so a change made in the wizard shows here. The
+         * account and accessibility rows show only while Google Voice is chosen.
+         */
+        private void refreshNativeCompose() {
+            android.content.Context c = getContext();
+            Preference openIn = findPreference(KEY_NATIVE_OPEN_IN);
+            if (c == null || openIn == null) return;
+            String choice = NativeComposePrefs.getOpenIn(c);
+            String account = NativeComposePrefs.getAccount(c);
+            boolean nativeChosen = NativeComposePrefs.NATIVE.equals(choice);
+            openIn.setSummary(choice == null ? R.string.nativecompose_summary_unset
+                    : nativeChosen ? R.string.nativecompose_summary_native
+                    : R.string.nativecompose_summary_webview);
+            openIn.setWidgetLayoutResource(choice == null ? R.layout.sendlater_setup_warn : 0);
+
+            Preference accountRow = findPreference(KEY_NATIVE_ACCOUNT);
+            if (accountRow != null) {
+                accountRow.setVisible(nativeChosen);
+                accountRow.setSummary(account == null ? getString(R.string.nativecompose_account_none)
+                        : getString(R.string.nativecompose_account_value, account));
+                accountRow.setWidgetLayoutResource(nativeChosen && account == null
+                        ? R.layout.sendlater_setup_warn : 0);
+            }
+            Preference a11yRow = findPreference(SetupChecks.KEY_NATIVE_ACCESSIBILITY_ROW);
+            if (a11yRow != null) {
+                a11yRow.setVisible(nativeChosen);
+                a11yRow.setSummary(A11yWarning.isServiceEnabled(c, false)
+                        ? R.string.nativecompose_accessibility_on
+                        : R.string.nativecompose_accessibility_off);
+            }
+        }
+
+        /** R1: the two choices with their one-line explanations; the current one is checked. */
+        private void showOpenInChoice() {
+            android.content.Context c = requireContext();
+            String current = NativeComposePrefs.getOpenIn(c);
+            CharSequence[] items = {
+                    getString(R.string.nativecompose_choice_webview) + "\n"
+                            + getString(R.string.nativecompose_choice_webview_detail),
+                    getString(R.string.nativecompose_choice_native) + "\n"
+                            + getString(R.string.nativecompose_choice_native_detail)};
+            int checked = current == null ? -1
+                    : NativeComposePrefs.NATIVE.equals(current) ? 1 : 0;
+            new AlertDialog.Builder(c)
+                    .setTitle(R.string.nativecompose_open_in_title)
+                    .setSingleChoiceItems(items, checked, (d, which) -> {
+                        chooseOpenIn(which == 1 ? NativeComposePrefs.NATIVE : NativeComposePrefs.WEBVIEW);
+                        d.dismiss();
+                    })
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+        }
+
+        /**
+         * The user picked where SMS links open. Picking Google Voice (again) resets the version
+         * breaker (OD93) and, with no account yet, takes voice2sms's saved Google account as the
+         * default (shown on the account row, changeable).
+         */
+        private void chooseOpenIn(String value) {
+            android.content.Context c = getContext();
+            if (c == null) return;
+            NativeComposePrefs.setOpenIn(c, value);
+            if (NativeComposePrefs.NATIVE.equals(value)) {
+                NativeComposePrefs.resetBreaker(c);
+                if (NativeComposePrefs.getAccount(c) == null) {
+                    NativeComposePrefs.setAccount(c, NativeComposePrefs.savedGoogleAccount(c));
+                }
+            }
+            refreshNativeCompose();
+            refreshSetupMarks();
+        }
+
+        private void chooseNativeAccount() {
+            Intent pick = SetupChecks.fixIntent(requireContext(), SetupChecks.Item.GOOGLE_ACCOUNT);
+            try {
+                if (pick != null) {
+                    requireActivity().startActivityForResult(pick, REQUEST_NATIVE_ACCOUNT);
+                    return;
+                }
+            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                // falls through to the hint below
+            }
+            Toast.makeText(requireContext(), R.string.sendlater_setup_no_screen,
+                    Toast.LENGTH_LONG).show();
         }
 
         /**
@@ -395,7 +542,8 @@ public class SettingsActivity extends AppCompatActivity
         private void refreshSetupMarks() {
             android.content.Context c = getContext();
             if (c == null || group == null) return;
-            List<SetupChecks.Item> missing = SetupChecks.missing(SetupChecks.live(c), group);
+            List<SetupChecks.Item> missing = SetupChecks.missing(SetupChecks.live(c), group,
+                    NativeComposePrefs.isNativeChosen(c));
             for (SetupChecks.Item item : SetupChecks.Item.values()) {
                 String key = SetupChecks.rowKey(item, group);
                 Preference row = key == null ? null : findPreference(key);
@@ -510,6 +658,13 @@ public class SettingsActivity extends AppCompatActivity
                 prefs.edit().putString("google_account", accountName).apply();
                 Toast.makeText(this, "Account set to " + accountName, Toast.LENGTH_SHORT).show();
                 // The account row and the Google account group row refresh in onResume.
+            }
+        } else if (requestCode == REQUEST_NATIVE_ACCOUNT && resultCode == RESULT_OK && data != null) {
+            String accountName = data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
+            if (accountName != null && !accountName.isEmpty()) {
+                NativeComposePrefs.setAccount(this, accountName);
+                Toast.makeText(this, R.string.nativecompose_account_set, Toast.LENGTH_SHORT).show();
+                // The account row and the Default SMS group row refresh in onResume.
             }
         } else if (requestCode == REQUEST_DEFAULT_SMS) {
             if (resultCode == RESULT_OK) {

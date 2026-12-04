@@ -546,6 +546,130 @@
         </LinearLayout>
         <!-- sendlater:wizard-defaults end -->
 
+        <!-- nativecompose:nc-prefs-setting start (R1; D62, D65, OD47, OD48, F13) -->
+        <!-- Step 7: Open SMS links in -->
+        <LinearLayout
+            android:id="@+id/step_nativecompose"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@color/sendlater_setup_card_bg"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp"
+            android:elevation="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginBottom="8dp">
+
+                <TextView
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
+                    android:text="7"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/sendlater_setup_badge_text"
+                    android:background="@color/sendlater_setup_badge_bg"
+                    android:gravity="center"
+                    android:layout_marginEnd="12dp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nativecompose_open_in_title"
+                    android:textSize="18sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/sendlater_setup_text_title" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/nativecompose_wizard_body"
+                android:textSize="14sp"
+                android:textColor="@color/sendlater_setup_text_body"
+                android:layout_marginBottom="8dp" />
+
+            <RadioGroup
+                android:id="@+id/nativecompose_choice"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:layout_marginBottom="8dp">
+
+                <RadioButton
+                    android:id="@+id/nativecompose_choice_webview"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nativecompose_choice_webview"
+                    android:textSize="15sp"
+                    android:textColor="@color/sendlater_setup_text_title" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nativecompose_choice_webview_detail"
+                    android:textSize="13sp"
+                    android:textColor="@color/sendlater_setup_text_body"
+                    android:layout_marginStart="32dp"
+                    android:layout_marginBottom="8dp" />
+
+                <RadioButton
+                    android:id="@+id/nativecompose_choice_native"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nativecompose_choice_native"
+                    android:textSize="15sp"
+                    android:textColor="@color/sendlater_setup_text_title" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nativecompose_choice_native_detail"
+                    android:textSize="13sp"
+                    android:textColor="@color/sendlater_setup_text_body"
+                    android:layout_marginStart="32dp" />
+            </RadioGroup>
+
+            <TextView
+                android:id="@+id/nativecompose_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/nativecompose_status_unset"
+                android:textSize="13sp"
+                android:textColor="@color/sendlater_setup_status_off"
+                android:drawablePadding="8dp"
+                android:layout_marginBottom="8dp" />
+
+            <LinearLayout
+                android:id="@+id/nativecompose_account_group"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/nativecompose_account"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nativecompose_account_none"
+                    android:textSize="13sp"
+                    android:textColor="@color/sendlater_setup_text_body"
+                    android:drawablePadding="8dp"
+                    android:layout_marginBottom="8dp" />
+
+                <Button
+                    android:id="@+id/btn_nativecompose_account"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/nativecompose_account_button" />
+            </LinearLayout>
+        </LinearLayout>
+        <!-- nativecompose:nc-prefs-setting end -->
+
         <!-- Future: Shizuku -->
         <LinearLayout
             android:layout_width="match_parent"

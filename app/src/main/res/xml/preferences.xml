@@ -129,6 +129,24 @@
                     android:key="set_default_sms"
                     android:title="Set as default SMS app"
                     android:summary="Required to handle sms: links from other apps" />
+                <!-- nativecompose:nc-prefs-setting start (R1; OD48, F13, OD50): "Open SMS links in",
+                     its account and (native only) the accessibility service. Not persistent: the
+                     keys live in nativecompose_prefs (backup-excluded), via NativeComposePrefs. -->
+                <Preference
+                    android:key="nativecompose_open_in"
+                    android:title="@string/nativecompose_open_in_title"
+                    android:persistent="false" />
+                <Preference
+                    android:key="nativecompose_account"
+                    android:title="@string/nativecompose_account_title"
+                    android:persistent="false"
+                    app:isPreferenceVisible="false" />
+                <Preference
+                    android:key="nativecompose_accessibility"
+                    android:title="@string/nativecompose_accessibility_title"
+                    android:persistent="false"
+                    app:isPreferenceVisible="false" />
+                <!-- nativecompose:nc-prefs-setting end -->
             </PreferenceCategory>
         </PreferenceScreen>
 

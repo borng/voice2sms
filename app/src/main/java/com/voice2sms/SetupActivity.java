@@ -15,11 +15,13 @@ import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
 import android.widget.ImageView;
+import android.widget.RadioGroup;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.preference.PreferenceManager;
 
+import com.voice2sms.nativecompose.NativeComposePrefs;
 import com.voice2sms.sendlater.battery.BatteryHealth;
 import com.voice2sms.sendlater.battery.BatteryIndicator;
 import com.voice2sms.sendlater.battery.BatteryStatus;
@@ -41,6 +43,9 @@ import com.voice2sms.sendlater.ui.SetupChecks;
  *      access helps (R37)
  *   6. Battery (R42, R43): allow background use, with a green/amber indicator; on Samsung the
  *      Never sleeping apps advice
+ *   7. Open SMS links in (R1; D62, D65, OD47, OD48, F13): voice2sms (WebView) or the Google Voice
+ *      app, and in native mode the account the driver picks. Same keys as the Settings row, read
+ *      and written through NativeComposePrefs; "!" while not chosen or native with no account.
  * Every SetupChecks item has a status line here (D60). The statuses come from the SetupChecks
  * probes, the same checks the settings screens use for their "Needs attention" mark, and a
  * missing item shows that mark at the end of its status line. Every status line is recomputed
@@ -51,6 +56,10 @@ public class SetupActivity extends Activity {
     private static final int REQUEST_DEFAULT_SMS = 4001;
     private static final int REQUEST_POST_NOTIFICATIONS = 4002;
     private static final int REQUEST_GOOGLE_ACCOUNT = 4003;
+    private static final int REQUEST_NATIVE_ACCOUNT = 4004;
+
+    /** True while the step's radio buttons are set from the prefs (not a user choice). */
+    private boolean bindingNativeChoice;
 
     private static final String ADB_COMMANDS =
             "adb shell pm revoke com.google.android.googlequicksearchbox android.permission.SEND_SMS\n\n"
@@ -127,7 +136,47 @@ public class SetupActivity extends Activity {
         findViewById(R.id.battery_samsung_advice)
                 .setVisibility(BatteryHealth.isSamsung() ? View.VISIBLE : View.GONE);
 
+        // Step 7: Open SMS links in (R1)
+        ((RadioGroup) findViewById(R.id.nativecompose_choice)).setOnCheckedChangeListener((g, id) -> {
+            if (bindingNativeChoice || id == View.NO_ID) return;
+            chooseOpenIn(id == R.id.nativecompose_choice_native
+                    ? NativeComposePrefs.NATIVE : NativeComposePrefs.WEBVIEW);
+        });
+        findViewById(R.id.btn_nativecompose_account).setOnClickListener(v -> chooseNativeAccount());
+
         updateStatusIndicators();
+    }
+
+    /**
+     * The user picked where SMS links open (R1). Picking Google Voice resets the version breaker
+     * (OD93) and, with no account yet, takes voice2sms's saved Google account as the default
+     * (shown on the step, changeable).
+     */
+    private void chooseOpenIn(String value) {
+        NativeComposePrefs.setOpenIn(this, value);
+        if (NativeComposePrefs.NATIVE.equals(value)) {
+            NativeComposePrefs.resetBreaker(this);
+            if (NativeComposePrefs.getAccount(this) == null) {
+                NativeComposePrefs.setAccount(this, NativeComposePrefs.savedGoogleAccount(this));
+            }
+        }
+        updateStatusIndicators();
+    }
+
+    private void chooseNativeAccount() {
+        Intent chooser = SetupChecks.fixIntent(this, SetupChecks.Item.GOOGLE_ACCOUNT);
+        if (chooser == null || !openForResult(chooser, REQUEST_NATIVE_ACCOUNT)) {
+            Toast.makeText(this, R.string.sendlater_setup_no_screen, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private boolean openForResult(Intent i, int requestCode) {
+        try {
+            startActivityForResult(i, requestCode);
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
+            return false;
+        }
     }
 
     private void requestExactAlarms() {
@@ -238,6 +287,61 @@ public class SetupActivity extends Activity {
         ImageView icon = findViewById(R.id.battery_indicator);
         icon.setImageResource(indicator.iconRes);
         icon.setContentDescription(getString(indicator.descriptionRes));
+
+        // Step 7: Open SMS links in (R1), re-read on every resume so a change in Settings shows
+        boolean a11yOn = probes.isOk(SetupChecks.Item.ACCESSIBILITY);
+        updateNativeComposeStep(a11yOn);
+    }
+
+    /**
+     * Step 7 (R1): the choice and, in native mode, the account, from NativeComposePrefs. The D59
+     * mark shows while not chosen, native with no account (F13), or native with the
+     * accessibility service off (OD50).
+     */
+    private void updateNativeComposeStep(boolean a11yOn) {
+        String openIn = NativeComposePrefs.getOpenIn(this);
+        String account = NativeComposePrefs.getAccount(this);
+        boolean nativeChosen = NativeComposePrefs.NATIVE.equals(openIn);
+
+        RadioGroup choice = findViewById(R.id.nativecompose_choice);
+        bindingNativeChoice = true;
+        if (openIn == null) {
+            choice.clearCheck();
+        } else {
+            choice.check(nativeChosen ? R.id.nativecompose_choice_native : R.id.nativecompose_choice_webview);
+        }
+        bindingNativeChoice = false;
+
+        int text;
+        boolean ok;
+        if (openIn == null) {
+            text = R.string.nativecompose_status_unset;
+            ok = false;
+        } else if (!nativeChosen) {
+            text = R.string.nativecompose_status_webview;
+            ok = true;
+        } else if (account == null) {
+            text = R.string.nativecompose_status_native_no_account;
+            ok = false;
+        } else if (!a11yOn) {
+            text = R.string.nativecompose_status_native_no_a11y;
+            ok = false;
+        } else {
+            text = R.string.nativecompose_status_native;
+            ok = true;
+        }
+        TextView status = findViewById(R.id.nativecompose_status);
+        status.setText(text);
+        status.setTextColor(statusColour(ok));
+        status.setCompoundDrawablesRelativeWithIntrinsicBounds(
+                0, 0, ok ? 0 : R.drawable.sendlater_ic_setup_warn, 0);
+        status.setContentDescription(ok ? null
+                : getString(R.string.sendlater_setup_needs_attention) + ". " + status.getText());
+
+        findViewById(R.id.nativecompose_account_group).setVisibility(nativeChosen ? View.VISIBLE : View.GONE);
+        TextView accountLine = findViewById(R.id.nativecompose_account);
+        accountLine.setText(account == null ? getString(R.string.nativecompose_account_none)
+                : getString(R.string.nativecompose_account_value, account));
     }
 
     /**
@@ -298,6 +402,16 @@ public class SetupActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_NATIVE_ACCOUNT) {
+            if (resultCode == RESULT_OK && data != null) {
+                String accountName = data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
+                if (accountName != null && !accountName.isEmpty()) {
+                    NativeComposePrefs.setAccount(this, accountName);
+                }
+            }
+            updateStatusIndicators();
+            return;
+        }
         if (requestCode == REQUEST_GOOGLE_ACCOUNT) {
             if (resultCode == RESULT_OK && data != null) {
                 String accountName = data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME);
