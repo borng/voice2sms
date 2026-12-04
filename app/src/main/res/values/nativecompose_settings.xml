@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- nativecompose:nc-prefs-setting (R1; D62, D65, OD47, OD48, F13): "Open SMS links in", shared by
+     the setup wizard step and the Settings row (Default SMS group). -->
+<resources>
+    <string name="nativecompose_open_in_title">Open SMS links in</string>
+    <string name="nativecompose_choice_webview">voice2sms</string>
+    <string name="nativecompose_choice_webview_detail">Opens the Google Voice web page inside voice2sms, as before.</string>
+    <string name="nativecompose_choice_native">Google Voice app</string>
+    <string name="nativecompose_choice_native_detail">Opens the Google Voice app with the number and text filled in. You review and send. Needs the accessibility service.</string>
+
+    <!-- Settings row summary / wizard status -->
+    <string name="nativecompose_summary_unset">Not chosen yet: links open in voice2sms. Tap to choose.</string>
+    <string name="nativecompose_summary_webview">voice2sms</string>
+    <string name="nativecompose_summary_native">Google Voice app</string>
+    <string name="nativecompose_status_unset">Status: Not chosen yet (links open in voice2sms)</string>
+    <string name="nativecompose_status_webview">Status: SMS links open in voice2sms</string>
+    <string name="nativecompose_status_native">Status: SMS links open in the Google Voice app</string>
+    <string name="nativecompose_status_native_no_account">Status: Google Voice app, but no account chosen</string>
+    <string name="nativecompose_status_native_no_a11y">Status: Google Voice app, but the accessibility service is off (step 4)</string>
+
+    <!-- Account -->
+    <string name="nativecompose_account_title">Google Voice account</string>
+    <string name="nativecompose_account_value">Account: %1$s</string>
+    <string name="nativecompose_account_none">Account: not chosen. Tap to choose the account your Google Voice number is on.</string>
+    <string name="nativecompose_account_button">Choose account</string>
+    <string name="nativecompose_account_set">Google Voice account set</string>
+
+    <!-- Default SMS group: accessibility row (shown while native is chosen) -->
+    <string name="nativecompose_accessibility_title">Accessibility service</string>
+    <string name="nativecompose_accessibility_on">On: voice2sms can fill in the Google Voice app</string>
+    <string name="nativecompose_accessibility_off">Off: SMS links open in voice2sms until it is on. Tap to fix.</string>
+
+    <!-- "Needs: ..." words on the Default SMS group row -->
+    <string name="nativecompose_needs_choice">where SMS links open</string>
+    <string name="nativecompose_needs_account">Google Voice account</string>
+
+    <!-- Wizard step -->
+    <string name="nativecompose_wizard_body">Choose where a tapped SMS link opens. You can change this later in Settings, under Default SMS app.</string>
+</resources>
