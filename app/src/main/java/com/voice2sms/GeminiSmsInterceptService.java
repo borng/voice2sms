@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.preference.PreferenceManager;
 
+import com.voice2sms.nativecompose.NativeComposeDriver;
 import com.voice2sms.sendlater.voice.logic.VoiceScreenSignature;
 import com.voice2sms.sendlater.voice.overlay.VoiceOverlayController;
 
@@ -84,6 +85,8 @@ public class GeminiSmsInterceptService extends AccessibilityService {
         setServiceInfo(info);
         Log.d(TAG, "GeminiSmsInterceptService connected");
         voiceOverlay.attach(this);
+        // Native compose (R3): the driver acts only while a drive it registered is live.
+        NativeComposeDriver.get().attach(this);
     }
 
     @Override
@@ -114,6 +117,9 @@ public class GeminiSmsInterceptService extends AccessibilityService {
             }
             return;
         }
+
+        // Native compose (R3): a cheap no-op unless a drive is live; it never consumes the event.
+        NativeComposeDriver.get().onEvent(event);
 
         // Send Later (A3): Google Voice events go to the overlay controller, which only debounces
         // here. Other packages' window changes are forwarded only while an overlay is up, so it
@@ -467,6 +473,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        NativeComposeDriver.get().detach(this);
         voiceOverlay.detach();
         super.onDestroy();
     }
