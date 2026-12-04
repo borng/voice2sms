@@ -192,6 +192,11 @@ public class SmsHandlerActivity extends Activity {
             String wearRequestId = src.getStringExtra("wear_request_id");
             if (wearRequestId != null) webIntent.putExtra("wear_request_id", wearRequestId);
         }
+        // R12a: a review sms:/smsto: carrying Gemini's cached recipient and body (Modify/Edit)
+        // consumes that cache so its watchdog can't auto-send the unedited text.
+        if (!autoSend && isReviewEntry(src)) {
+            GeminiSmsInterceptService.onReviewSendto(recipient, body);
+        }
         // R12: a Review/Edit tap from an auto-send notice settles its marker.
         AutoSendPending.onReviewTap(this, src);
         // R2: after the AutoSendAuth check, route review composes to the native GV app when the

@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 
 import androidx.preference.PreferenceManager;
 
+import com.voice2sms.autosend.GeminiCachePolicy;
 import com.voice2sms.nativecompose.NativeComposeDriver;
 import com.voice2sms.sendlater.voice.logic.VoiceScreenSignature;
 import com.voice2sms.sendlater.voice.overlay.VoiceOverlayController;
@@ -68,8 +69,13 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     // Has its own debounce; never touches the Gemini cache or scan throttle.
     private final VoiceOverlayController voiceOverlay = new VoiceOverlayController();
 
+    // R12a: the connected instance, so SmsHandlerActivity's review SENDTO can consume the cache.
+    // Main thread only (set in onServiceConnected, cleared in onDestroy).
+    private static GeminiSmsInterceptService instance;
+
     @Override
     public void onServiceConnected() {
+        instance = this;
         AccessibilityServiceInfo info = getServiceInfo();
         if (info == null) info = new AccessibilityServiceInfo();
         info.eventTypes = AccessibilityEvent.TYPE_VIEW_CLICKED
@@ -465,6 +471,23 @@ public class GeminiSmsInterceptService extends AccessibilityService {
         }
     }
 
+    /**
+     * R12a (OD88): a review SENDTO reached SmsHandlerActivity. If it carries the cached recipient
+     * and body (Gemini's Modify/Edit), consume the cache and stop the watchdog so the unedited text
+     * can't be auto-sent. Called on the main thread; a no-op when the service isn't running.
+     */
+    static void onReviewSendto(String recipient, String body) {
+        GeminiSmsInterceptService svc = instance;
+        if (svc == null) return;
+        svc.consumeCacheOnReview(recipient, body);
+    }
+
+    private void consumeCacheOnReview(String recipient, String body) {
+        if (!GeminiCachePolicy.consumeOnReview(cachedPhone, cachedBody, recipient, body)) return;
+        Log.d(TAG, "Review SENDTO matches Gemini cache: consumed, watchdog stopped");
+        clearSmsCache();
+    }
+
     @Override
     public void onInterrupt() {
         Log.d(TAG, "GeminiSmsInterceptService interrupted");
@@ -473,6 +496,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        if (instance == this) instance = null;
         NativeComposeDriver.get().detach(this);
         voiceOverlay.detach();
         super.onDestroy();
