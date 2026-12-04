@@ -10,7 +10,7 @@ public final class AutoSendTexts {
     public enum Outcome { UNDONE, EXPIRED, FAILED }
 
     /** Why an EXPIRED request ended. */
-    public enum Ended { NOT_READY, CLOSED, SUPERSEDED, SCHEDULED }
+    public enum Ended { NOT_READY, CLOSED, SUPERSEDED, SCHEDULED, LATE }
 
     public static final String UNDO = "Undo";
     public static final String EDIT = "Edit";
@@ -45,6 +45,7 @@ public final class AutoSendTexts {
         if (ended == null) return "voice2sms stopped before sending.";
         switch (ended) {
             case NOT_READY: return "Google Voice didn't get ready in time.";
+            case LATE: return "The phone was asleep past the send time.";
             case SUPERSEDED: return "A newer message took over.";
             case SCHEDULED: return "A scheduled message took over.";
             case CLOSED:

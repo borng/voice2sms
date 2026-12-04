@@ -2385,7 +2385,9 @@ function v2sAutoSendFire(id) {
     _v2sAsSeq = (_v2sAsSeq || 0) + 1;
     if (!_v2sAsComposerHolds(a.body)) {
         console.log('[Voice2SMS] Auto-send: message box changed, not sending');
-        failed('composer_changed');
+        // Final review S2: an empty box usually means the user tapped Send themselves.
+        var box = _v2sSlComposer();
+        failed(box && typeof box.value === 'string' && box.value === '' ? 'composer_empty' : 'composer_changed');
         return;
     }
     if (!_v2sAsRecipientIs(a.phone)) {

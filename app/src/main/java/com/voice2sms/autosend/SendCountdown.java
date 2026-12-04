@@ -114,12 +114,20 @@ public final class SendCountdown {
      * Moves COUNTING ids whose deadline has passed to FIRED and PENDING ids accepted more than
      * {@link #READY_TIMEOUT_MS} ago to EXPIRED. Each id is reported once, in acceptance order.
      */
+    /** Final review S1: a COUNTING id found more than this past its deadline expires, never fires. */
+    public static final long LATE_LIMIT_MS = 10_000;
+
     public synchronized Tick tick(long now) {
         List<String> fired = new ArrayList<>();
         List<String> expired = new ArrayList<>();
         for (Map.Entry<String, Entry> me : entries.entrySet()) {
             Entry e = me.getValue();
-            if (e.state == State.COUNTING && now >= e.deadline) {
+            if (e.state == State.COUNTING && now - e.deadline > LATE_LIMIT_MS) {
+                // Final review S1: the tick slept (device suspend) far past the deadline: a send
+                // minutes later would surprise the user, so it ends "Not sent" instead.
+                e.state = State.EXPIRED;
+                expired.add(me.getKey());
+            } else if (e.state == State.COUNTING && now >= e.deadline) {
                 e.state = State.FIRED;
                 fired.add(me.getKey());
             } else if (e.state == State.PENDING && now - e.acceptedAt > READY_TIMEOUT_MS) {

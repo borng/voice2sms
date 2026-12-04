@@ -230,7 +230,10 @@ public final class AutoSendRun implements AutoSendUndo.Target {
 
     private void onExpired(String id) {
         if (!isCurrent(id)) return;
-        finishNotSent(AutoSendTexts.Outcome.EXPIRED, AutoSendTexts.endedWhy(AutoSendTexts.Ended.NOT_READY));
+        // Final review S1: a counted id that expired slept through its deadline.
+        AutoSendTexts.Ended why = countdown.deadline(id) != 0
+                ? AutoSendTexts.Ended.LATE : AutoSendTexts.Ended.NOT_READY;
+        finishNotSent(AutoSendTexts.Outcome.EXPIRED, AutoSendTexts.endedWhy(why));
     }
 
     private void onFired(final String id) {
@@ -267,6 +270,16 @@ public final class AutoSendRun implements AutoSendUndo.Target {
     /** V2SBridge.autoSendFailed: FAILED, with the page's reason. */
     public void onFailed(String id, String reason) {
         if (!isCurrent(id) || !countdown.failed(id)) return;
+        if ("composer_empty".equals(reason)) {
+            // Final review S2: the box was emptied (most likely the user's own Send). No Edit,
+            // so a second copy is never one tap away; the user checks Google Voice.
+            Req r = release();
+            AutoSendPending.deleteIf(ctx, r.id);
+            RegularSend.clear();
+            host.bar(null, false);
+            AutoSendNotices.maybeSent(ctx, r.notifId);
+            return;
+        }
         finishNotSent(AutoSendTexts.Outcome.FAILED, AutoSendTexts.failedWhy(reason));
     }
 
