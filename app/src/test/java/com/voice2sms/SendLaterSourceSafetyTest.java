@@ -300,7 +300,9 @@ public class SendLaterSourceSafetyTest {
      */
     private static final Set<String> R8_IDS = new TreeSet<>(Arrays.asList(
             "toolbar_title", "send_message_text", "send_message_button", "input_message_container", "list",
-            "chip"));
+            "chip",
+            // LIVE-F16 / D66 (R46, R51): the Compose thread host, the only id under the Compose screen.
+            "voice_thread_host_container"));
     private static final String VOICE_PKG = "com.google.android.apps.googlevoice";
 
     /** G4 (I7, R8): VoiceOverlayIds.R8_IDS is exactly the R8 id set, as full Voice resource ids. */
