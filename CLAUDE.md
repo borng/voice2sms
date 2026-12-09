@@ -18,7 +18,9 @@ Gemini's SENDTO is package-scoped and carries the flag only when
 Gemini SMS interception paths (confirmed on device):
 1. **Send button tap** — resource ID match → auto-send via GV
 2. **Modify/Edit button** — SENDTO intent → review mode (no auto-send)
-3. **Voice "Yes" confirm** — watchdog timer → auto-send via GV
+3. **Voice "Yes" confirm** — not intercepted since v2.1.1 (OD107): Gemini closes the card
+   as Back or Home would, so nothing sends; the user taps Send. A card that goes away and a
+   null-source click never send. The card is "Send button + a +number line" (`GeminiCardPolicy`).
 
 Other capture/send paths:
 4. **Wearable Data Layer receive** (v1.5.0) — `WearSmsListenerService` on path

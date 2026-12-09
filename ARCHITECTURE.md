@@ -9,7 +9,7 @@
 | `AutoSendRateLimiter`, `AutoSendNotifier` | Global auto-send rate limit (10 sends / 60 s) and the "Sent via Google Voice" notification for the Gemini, Wear and RESPOND_VIA_MESSAGE paths. Never used by Send Later. |
 | `GVoiceWebViewActivity` | Hosts the WebView, manages auth flow, injects JS on page load. `singleTask` launch mode for intent reuse. |
 | `Voice2SmsApplication` | Application subclass holding singleton WebView. Configures async WebView startup and renderer warm-up (no URL prefetch: it races `loadUrl`). Registers the Send Later sender and runs `SendLaterEngine.onProcessStart`. |
-| `GeminiSmsInterceptService` | AccessibilityService monitoring Gemini's SMS compose overlay. Caches phone+body, intercepts Send button (resource ID match), null-source clicks (with SENDTO dedup), and voice "Yes" confirm (watchdog timer). Also hosts the Send Later Google Voice overlay. |
+| `GeminiSmsInterceptService` | AccessibilityService monitoring Gemini's SMS compose overlay. Caches phone+body while the SMS card (Send button + a +number line, `GeminiCardPolicy`) is on screen and sends only on a Send-button click matched by resource ID. Voice "Yes", a card that goes away and null-source clicks never send (v2.1.1). Also hosts the Send Later Google Voice overlay. |
 | `SetupActivity` | First-install wizard: default SMS role, ADB commands for blocking Gemini carrier SMS, accessibility service enablement, then step 4 Send Later (notification access, exact alarms, notifications: button + live status each) and step 5 Battery (allow background use, `BatteryIndicator`, Samsung Never sleeping apps advice). Statuses refresh in onResume. |
 | `SettingsActivity` | Launcher page: "Scheduled messages" card (`ui.ScheduledCardController` / `ScheduledCardPreference` / pure `ScheduledCardModel`, store read on a background executor, reload on resume and `ACTION_STATE_CHANGED`), then six group rows (Send Later, Default SMS app, Google account, Gemini, Notifications, About) with live summaries. Each group is a nested `PreferenceScreen` in `preferences.xml`, opened as its own `SettingsFragment` (rootKey) via `onPreferenceStartScreen`. `EXTRA_SHOW_SCHEDULED` returns to the root and scrolls to the card. |
 | `inject.js` | Core JS injection — SPA detection, compose flow, chip creation, body fill, auto-send; Send Later module. |
@@ -118,17 +118,18 @@ Two-pronged approach to route Gemini SMS through Google Voice:
 |------|---------|-----------------|-----------|
 | Send button tap | User taps Send on SMS card | Resource ID match (`assistant_robin_lockscreen_compatible_action_card_button_element`) | Yes |
 | Modify/Edit button | User taps Modify/Edit | Gemini fires SENDTO intent directly to Voice2SMS | No (review mode) |
-| Voice "Yes" confirm | User says "Yes" to voice prompt | Watchdog timer — 4s after last cache update, checks if card is gone | Yes |
+| Voice "Yes" confirm | User says "Yes" to voice prompt | Not intercepted (v2.1.1, OD107) | No — nothing sends; Gemini shows its own failed-send text |
 
-### Why the Watchdog?
+### Why no voice "Yes" path (v2.1.1)
 
-When the user voice-confirms "Yes", Gemini calls `SmsManager.sendTextMessage()` internally — no UI click event fires, no window state changes, no notifications. The AppOps block prevents the carrier SMS (user sees a toast), but the AccessibilityService receives zero events.
-
-The watchdog solves this: each time the SMS card data is cached, a 4-second delayed check is scheduled. If the cache hasn't been consumed by a click handler and the SMS card is no longer visible, it means the voice confirm path was taken. The watchdog fires the SENDTO intent.
-
-### SENDTO Timestamp Dedup
-
-The Edit/Modify button causes Gemini to fire a SENDTO intent AND the AccessibilityService may also detect a null-source Button click. To prevent double-fire, `SmsHandlerActivity.lastSendtoTimestamp` records when a SENDTO arrives. The AccessibilityService skips null-source clicks if a SENDTO arrived within the last 2 seconds.
+Up to v2.1.0 a 4-second watchdog, a Gemini toast/notification and a null-source Button click
+could each send the cached card when the card disappeared. On Gemini 17.78+ (Pixel) a spoken
+"Yes" closes the card exactly as Back or Home does, Gemini's failed-send message ("Permission to
+send SMS denied") is text inside its own window rather than a toast, and notifications can
+arrive with no payload. No signal tells a "Yes" apart from dismissing the card, so those
+triggers could send a message the user had walked away from. They were removed (OD106/OD107):
+only a click whose source carries the Send button's resource id sends, and the Modify/Edit
+review SENDTO consumes the cache (R12a). `GeminiSendOnlyOnTapSourceTest` pins this.
 
 ### Gemini UI Resource IDs (FloatyActivity)
 
@@ -138,7 +139,7 @@ Discovered via `uiautomator dump`:
 |---------|-------------|
 | Send button | `assistant_robin_lockscreen_compatible_action_card_button_element` |
 | Modify button | `assistant_robin_action_card_outlined_button_element` |
-| Title text | `assistant_robin_floaty_title_text` |
+| Title text | `assistant_robin_floaty_title_text` (gone in Gemini 17.78+; no longer read) |
 | Card text nodes | `assistant_robin_action_card_text` |
 | Chat Send button | `assistant_robin_send_icon_button` (NOT the SMS card Send) |
 

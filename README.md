@@ -42,7 +42,8 @@ Voice2SMS registers as the default SMS app and intercepts all SMS intents. Inste
 - **"Hey Google, text Rachel"** from Gemini on your phone
 - **"Hey Google, text Rachel"** from Google Assistant on your watch (via Wear OS companion)
 - **Quick-reply text when you decline a call** (`RESPOND_VIA_MESSAGE`)
-- **Gemini's Send button and voice confirmations** (with optional AccessibilityService)
+- **Gemini's Send button** (with optional AccessibilityService; a spoken "Yes" is not
+  intercepted since 2.1.1, so tap Send)
 
 Gemini (with **Auto-send Gemini messages** on), the watch and call quick-reply
 send on their own. Every other app's message opens in review mode, filled in,
@@ -88,7 +89,7 @@ Gemini AI ("send a text to...")
         |
         +── Send button tap ──> resource ID match ──> auto-send via GV
         +── Modify/Edit btn ──> SENDTO intent ──────> review mode
-        +── Voice "Yes" ──────> watchdog timer ──────> auto-send via GV
+        +── Voice "Yes" ──────> not intercepted (2.1.1) ──> nothing sends
 ```
 
 ## Requirements
