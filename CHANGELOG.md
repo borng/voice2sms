@@ -23,6 +23,10 @@ Gemini: only a tap on Send sends.
   notification, the card disappearing, an unidentified button click) are
   removed. Closing the card never sends; tap **Send** on the card instead.
   **Modify** still opens the text for review.
+- **Send sends the card you see.** Tapping **Send** sends the recipient and
+  text on the card at that moment, not one remembered from an earlier card, and
+  sends nothing when the card on screen is not a text message. Voice2SMS reads
+  only Gemini's own window for this.
 
 ## 2.0.0
 

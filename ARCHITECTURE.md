@@ -131,6 +131,13 @@ triggers could send a message the user had walked away from. They were removed (
 only a click whose source carries the Send button's resource id sends, and the Modify/Edit
 review SENDTO consumes the cache (R12a). `GeminiSendOnlyOnTapSourceTest` pins this.
 
+OD108: the Send tap sends the card **on screen at the tap**, not the cache
+(`GeminiCardPolicy.sendSource`). If Gemini's window still shows a Send button, it sends that card
+only if it is an SMS card now, so a revised card never sends the older text and a different card
+with the same button id never sends anything. The cache is used only when the card has already
+left Gemini's window, and only within its 60 s TTL. Only Gemini's own window is read
+(`root.getPackageName()`), and a Gemini scan that shows no SMS card drops the cache.
+
 ### Gemini UI Resource IDs (FloatyActivity)
 
 Discovered via `uiautomator dump`:

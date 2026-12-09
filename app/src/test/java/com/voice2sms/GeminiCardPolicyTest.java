@@ -1,5 +1,6 @@
 package com.voice2sms;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -25,5 +26,33 @@ public class GeminiCardPolicyTest {
     @Test public void cardWithoutANumberIsNotAnSmsCard() {
         assertFalse(GeminiCardPolicy.isSmsCard(true, Arrays.asList("Calendar", "Lunch", "Tomorrow 12:00")));
         assertFalse(GeminiCardPolicy.isSmsCard(true, null));
+    }
+
+    // OD108: which data a Send tap sends.
+    private static GeminiCardPolicy.TapSource src(boolean root, boolean send, boolean sms, boolean cache) {
+        return GeminiCardPolicy.sendSource(root, send, sms, cache);
+    }
+
+    @Test public void liveSmsCardWinsOverTheCache() {
+        assertEquals(GeminiCardPolicy.TapSource.LIVE, src(true, true, true, true));
+        assertEquals(GeminiCardPolicy.TapSource.LIVE, src(true, true, true, false));
+    }
+
+    @Test public void liveNonSmsCardWithTheSameButtonNeverSendsTheCache() {
+        assertEquals(GeminiCardPolicy.TapSource.NONE, src(true, true, false, true));
+    }
+
+    @Test public void cacheOnlyOnceTheCardHasGoneAndOnlyWhileFresh() {
+        assertEquals(GeminiCardPolicy.TapSource.CACHE, src(true, false, false, true));
+        assertEquals(GeminiCardPolicy.TapSource.CACHE, src(false, false, false, true));
+        assertEquals(GeminiCardPolicy.TapSource.NONE, src(true, false, false, false));
+        assertEquals(GeminiCardPolicy.TapSource.NONE, src(false, false, false, false));
+    }
+
+    @Test public void geminiScanWithoutAnSmsCardDropsTheCache() {
+        assertTrue(GeminiCardPolicy.clearCacheOnScan(true, false));
+        assertFalse(GeminiCardPolicy.clearCacheOnScan(true, true));
+        assertFalse("another app's window or no window never touches the cache",
+                GeminiCardPolicy.clearCacheOnScan(false, false));
     }
 }

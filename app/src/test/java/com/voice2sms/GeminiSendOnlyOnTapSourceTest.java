@@ -26,17 +26,30 @@ public class GeminiSendOnlyOnTapSourceTest {
         return n;
     }
 
-    @Test public void fireSendIntentHasExactlyTwoCallers_bothInTheSendTapBranch() throws Exception {
+    @Test public void fireSendIntentHasExactlyTwoCallers_bothInTheSendTap() throws Exception {
         String s = src();
-        // the declaration plus the two Send-tap calls (cached data / tree scan via handleSendButtonFromTree)
-        assertEquals("fireSendIntent( appears: declaration + cached-tap + tree-scan", 3, count(s, "fireSendIntent("));
-        int tap = s.indexOf("if (isSmsCardSend) {");
-        assertTrue(tap >= 0);
-        int tapEnd = s.indexOf("private void tryCacheSmsCardData()");
-        assertTrue("the cached-data send is inside the Send-tap branch",
-                s.substring(tap, tapEnd).contains("fireSendIntent(cachedPhone, cachedBody)"));
-        assertEquals("handleSendButtonFromTree is called only from the Send-tap branch",
-                1, count(s.substring(0, s.indexOf("private void handleSendButtonFromTree()")), "handleSendButtonFromTree()"));
+        // the declaration plus the two calls in handleSendTap (live card / fresh cache)
+        assertEquals("fireSendIntent( appears: declaration + live + cache", 3, count(s, "fireSendIntent("));
+        int tap = s.indexOf("private void handleSendTap() {");
+        int tapEnd = s.indexOf("private static final class LiveCard");
+        assertTrue(tap >= 0 && tapEnd > tap);
+        assertEquals("both sends are in handleSendTap", 2, count(s.substring(tap, tapEnd), "fireSendIntent("));
+        assertEquals("handleSendTap is called once, from the Send-tap branch", 1,
+                count(s.substring(0, tap), "handleSendTap()"));
+        int branch = s.indexOf("if (isSmsCardSend) {");
+        assertTrue(branch >= 0 && s.indexOf("handleSendTap()", branch) - branch < 60);
+    }
+
+    /** OD108: the tap decides from GeminiCardPolicy.sendSource, and only Gemini's window is read. */
+    @Test public void sendTapUsesTheLiveCardPolicyAndReadsOnlyGemini() throws Exception {
+        String s = src();
+        int tap = s.indexOf("private void handleSendTap() {");
+        assertTrue(s.substring(tap, s.indexOf("private static final class LiveCard"))
+                .contains("GeminiCardPolicy.sendSource("));
+        int r = s.indexOf("private LiveCard readGeminiCard() {");
+        String read = s.substring(r, s.indexOf("private void tryCacheSmsCardData()"));
+        assertTrue(read.contains("GEMINI_PACKAGE.contentEquals(pkg)"));
+        assertEquals("getRootInActiveWindow only in readGeminiCard", 1, count(s, "getRootInActiveWindow()"));
     }
 
     @Test public void notificationBranchNeverSends() throws Exception {

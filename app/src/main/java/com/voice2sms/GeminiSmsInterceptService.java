@@ -177,69 +177,77 @@ public class GeminiSmsInterceptService extends AccessibilityService {
         }
 
         if (isSmsCardSend) {
-            if (hasCachedSmsData()) {
-                if (BuildConfig.DEBUG) Log.d(TAG, "Firing with cached data: phone=" + cachedPhone
-                        + " body=" + cachedBody);
-                fireSendIntent(cachedPhone, cachedBody);
-                clearSmsCache();
-            } else {
-                // No cached data — try reading the tree right now
-                Log.d(TAG, "Send matched but no cached data — scanning tree directly");
-                handleSendButtonFromTree();
-            }
+            handleSendTap();
         }
     }
 
     /**
-     * Scans the current window for an SMS compose card. If found, caches
-     * the phone number and message body for use when Send is tapped.
+     * OD108: a Send tap sends the card on screen at that moment; the cache only when the card has
+     * already left Gemini's window (see {@link GeminiCardPolicy#sendSource}).
      */
-    private void tryCacheSmsCardData() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) return;
+    private void handleSendTap() {
+        LiveCard live = readGeminiCard();
+        GeminiCardPolicy.TapSource from = GeminiCardPolicy.sendSource(
+                live != null, live != null && live.sendButton, live != null && live.data != null,
+                hasCachedSmsData());
+        Log.d(TAG, "Send tap: source=" + from);
+        if (from == GeminiCardPolicy.TapSource.LIVE) {
+            fireSendIntent(live.data[0], live.data[1]);
+        } else if (from == GeminiCardPolicy.TapSource.CACHE) {
+            fireSendIntent(cachedPhone, cachedBody);
+        }
+        clearSmsCache();
+    }
 
+    /** Gemini's window as one read: its Send button, and the card's phone + body if an SMS card. */
+    private static final class LiveCard {
+        final boolean sendButton;
+        final String[] data;
+        LiveCard(boolean sendButton, String[] data) {
+            this.sendButton = sendButton;
+            this.data = data;
+        }
+    }
+
+    /**
+     * Reads the active window only when it is Gemini's own (OD108: never another app's views,
+     * whatever ids they carry). Null when there is no readable Gemini window.
+     */
+    private LiveCard readGeminiCard() {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return null;
         try {
+            CharSequence pkg = root.getPackageName();
+            if (pkg == null || !GEMINI_PACKAGE.contentEquals(pkg)) return null;
             // OD106: Gemini 17.78+ has no card title; the card is its Send button plus a +number.
             List<AccessibilityNodeInfo> sendNodes =
                     root.findAccessibilityNodeInfosByViewId(RES_SEND_BUTTON);
-            boolean sendButtonPresent = !sendNodes.isEmpty();
+            boolean sendButton = !sendNodes.isEmpty();
             for (AccessibilityNodeInfo n : sendNodes) n.recycle();
-            if (!sendButtonPresent) return;
-
+            if (!sendButton) return new LiveCard(false, null);
             List<String> texts = cardTexts(root);
-            if (!GeminiCardPolicy.isSmsCard(true, texts)) return;
-
-            String[] data = pickPhoneAndBody(texts);
-            cachedPhone = data[0];
-            cachedBody = data[1];
-            cachedTimestamp = System.currentTimeMillis();
-            if (BuildConfig.DEBUG) Log.d(TAG, "Cached SMS card: phone=" + cachedPhone
-                    + " body=" + cachedBody);
+            String[] data = GeminiCardPolicy.isSmsCard(true, texts) ? pickPhoneAndBody(texts) : null;
+            return new LiveCard(true, data);
         } finally {
             root.recycle();
         }
     }
 
     /**
-     * Fallback: reads the tree directly when we caught a Send click
-     * but have no cached data.
+     * Scans Gemini's window for an SMS compose card and caches its phone + body. A scan of
+     * Gemini's window that shows no SMS card drops the cache (OD108).
      */
-    private void handleSendButtonFromTree() {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null) {
-            Log.w(TAG, "No root window available");
-            return;
-        }
-
-        try {
-            String[] extracted = extractPhoneAndBody(root);
-            if (extracted == null || extracted[0] == null) {
-                Log.w(TAG, "Could not extract phone number from Gemini UI");
-                return;
-            }
-            fireSendIntent(extracted[0], extracted[1]);
-        } finally {
-            root.recycle();
+    private void tryCacheSmsCardData() {
+        LiveCard live = readGeminiCard();
+        if (live != null && live.data != null) {
+            cachedPhone = live.data[0];
+            cachedBody = live.data[1];
+            cachedTimestamp = System.currentTimeMillis();
+            if (BuildConfig.DEBUG) Log.d(TAG, "Cached SMS card: phone=" + cachedPhone
+                    + " body=" + cachedBody);
+        } else if (GeminiCardPolicy.clearCacheOnScan(live != null, live != null && live.data != null) && hasCachedSmsData()) {
+            Log.d(TAG, "Gemini window shows no SMS card: cache dropped");
+            clearSmsCache();
         }
     }
 
@@ -272,7 +280,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     }
 
     /**
-     * Extracts [phoneNumber, messageBody] from Gemini's SMS compose card.
+     * The card's assistant_robin_action_card_text lines, in traversal order.
      *
      * The assistant_robin_action_card_text nodes appear in traversal order:
      *   [0] "Voice2SMS"              (app name)
@@ -280,11 +288,6 @@ public class GeminiSmsInterceptService extends AccessibilityService {
      *   [2] "Mobile . +15551234567"  (phone — matched by regex)
      *   [3] "Hello"                  (body — first text after phone)
      */
-    private String[] extractPhoneAndBody(AccessibilityNodeInfo root) {
-        return pickPhoneAndBody(cardTexts(root));
-    }
-
-    /** The card's assistant_robin_action_card_text lines, in traversal order. */
     private static List<String> cardTexts(AccessibilityNodeInfo root) {
         List<AccessibilityNodeInfo> textNodes =
                 root.findAccessibilityNodeInfosByViewId(RES_ACTION_CARD_TEXT);
@@ -298,7 +301,7 @@ public class GeminiSmsInterceptService extends AccessibilityService {
     }
 
     /**
-     * Pure core of {@link #extractPhoneAndBody}: the first text holding a +number is the phone;
+     * Picks [phoneNumber, messageBody] from {@link #cardTexts}: the first text holding a +number is the phone;
      * the body is the first later text that holds no phone number. Gemini's card can show the
      * number twice (title and subtitle when there is no contact name, 2026-12 layout); the second
      * copy must never become the body (deliver, S22 AC8).

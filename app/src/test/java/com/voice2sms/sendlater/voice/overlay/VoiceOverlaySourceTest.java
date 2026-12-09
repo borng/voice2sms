@@ -81,10 +81,14 @@ public class VoiceOverlaySourceTest {
     // soon after the card [OD107: toast trigger removed, voice Yes not intercepted], and the
     // card-gone / watchdog / null-source-click sends are removed. The
     // Gemini path now ends at clearSmsCache() (checkVoiceConfirmPath no longer exists).
+    // GEMINI_PATH_SHA re-pinned by OD108 (v2.1.1 attacker review): a Send tap sends the card on
+    // screen at that moment (GeminiCardPolicy.sendSource), the cache only once the card has left
+    // Gemini's window, only Gemini's own window is read, and a Gemini scan with no SMS card drops
+    // the cache.
     private static final String NOTIFICATION_BLOCK_SHA =
             "e956f034d5223bb42ed8e2085c080de9d17c1c531566c92bdd781b38392ac5eb";
     private static final String GEMINI_PATH_SHA =
-            "ff7b13958e34b8a354a78e5d8727a51224422eaa815fa173f73d315e9aadb197";
+            "3292eec717f7866dc6ffc5af0ffa48d646bd472dd02b8b32d9abc0aea59d5adf";
     private static final String SERVICE_INFO_SHA =
             "6e08862e86ec26f86a34f3c7b65799bc8a64b68b36d3db87a46cf704bc1bd483";
     private static final String CONFIG_XML_SHA =
