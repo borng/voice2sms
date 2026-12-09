@@ -4,6 +4,26 @@ All notable changes to Voice2SMS. Versions match the `v*` git tags; each tag
 publishes the phone APK (and, from 1.5.0, the Wear OS companion APK) as a
 GitHub Release.
 
+## 2.1.1
+
+Gemini: only a tap on Send sends.
+
+### Fixed
+
+- **Gemini's SMS card is recognized again.** Gemini 17.78 and later dropped the
+  card title Voice2SMS looked for, so tapping **Send** on the card sent nothing.
+  The card is now recognized by its Send button plus a line with the phone
+  number.
+
+### Changed
+
+- **A spoken "Yes" to Gemini no longer sends.** On current Gemini a spoken
+  "Yes" closes the card exactly as Back or Home does, so Voice2SMS cannot tell
+  them apart. The voice-confirm triggers (a 4-second watchdog, a Gemini
+  notification, the card disappearing, an unidentified button click) are
+  removed. Closing the card never sends; tap **Send** on the card instead.
+  **Modify** still opens the text for review.
+
 ## 2.0.0
 
 Send Later: schedule a text and have it sent through Google Voice. (Developed

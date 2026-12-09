@@ -38,8 +38,8 @@ android {
         targetSdk 34
         // versionCode and versionName are set dynamically from git tags in CI,
         // or fall back to defaults for local builds
-        versionCode project.hasProperty('VERSION_CODE') ? project.property('VERSION_CODE').toInteger() : 1
-        versionName project.hasProperty('VERSION_NAME') ? project.property('VERSION_NAME') : "2.1.0"
+        versionCode project.hasProperty('VERSION_CODE') ? project.property('VERSION_CODE').toInteger() : 20101
+        versionName project.hasProperty('VERSION_NAME') ? project.property('VERSION_NAME') : "2.1.1"
         // Build stamp surfaced in SettingsActivity for bug-report triage.
         buildConfigField 'String', 'GIT_SHA', "\"${computeGitSha()}\""
         buildConfigField 'String', 'BUILD_DATE', "\"${computeBuildDate()}\""
