@@ -47,6 +47,7 @@ Other capture/send paths:
 | `app/src/main/java/com/voice2sms/SetupActivity.java` | First-install setup wizard (steps 4 Send Later, 5 Battery; statuses refreshed in onResume) |
 | `app/src/main/java/com/voice2sms/SettingsActivity.java` | Launcher page: Scheduled messages card + grouped settings (nested `PreferenceScreen` per group in `preferences.xml`: Send Later, Default SMS app, Google account, Gemini, Notifications, About) + build stamp; `EXTRA_SHOW_SCHEDULED` |
 | `app/src/main/java/com/voice2sms/wear/WearSmsListenerService.java` | Receives `{phone,body,requestId}` from watch; trampolines to `SmsHandlerActivity` |
+| `app/src/main/java/com/voice2sms/wear/WearRequestLog.java` | On-disk log of watch request ids: only a first delivery auto-sends; a late or post-restart repeat is shown for review (`WearRequestLogTest`) |
 | `app/src/main/java/com/voice2sms/wear/WearPayloadValidator.java` | Pure-JVM payload validator (tested by `WearPayloadValidatorTest`) |
 | `app/src/main/assets/fingerprint-mask.js` | Anti-detection + dark mode |
 | `app/src/main/res/xml/gemini_accessibility_config.xml` | AccessibilityService config |

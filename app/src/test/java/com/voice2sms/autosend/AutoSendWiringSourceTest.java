@@ -364,7 +364,10 @@ public class AutoSendWiringSourceTest {
     @Test
     public void wearFallback_keepsContentIntentAndGuard_withPreSendTitle() throws IOException {
         String src = stripCode(read(WEAR));
-        String post = javaMethod(src, "private void postSendNotification\\s*\\([^)]*\\)\\s*\\{");
+        assertTrue("the fallback goes through the shared post()",
+                javaMethod(src, "private boolean postSendNotification\\s*\\([^)]*\\)\\s*\\{")
+                        .contains("return post(req, contentIntent, "));
+        String post = javaMethod(src, "private boolean post\\s*\\([^)]*\\)\\s*\\{");
         assertTrue("content intent stays an activity PendingIntent", post.contains("PendingIntent.getActivity("));
         assertTrue("content intent stays attached", post.contains("setContentIntent("));
         assertTrue("PendingIntent stays immutable", post.contains("FLAG_IMMUTABLE"));

@@ -17,7 +17,7 @@
 | `SmsReceiver` | `SMS_DELIVER` receiver: reassembles multipart SMS, writes it to `content://sms/inbox` and posts the incoming-SMS notification (setting "Incoming SMS notifications"). |
 | `MmsReceiver` | Stub `WAP_PUSH_DELIVER` receiver (required for default SMS app role); MMS is not handled. |
 | `RespondViaMessageService` | `RESPOND_VIA_MESSAGE` (decline a call with a text): launches `GVoiceWebViewActivity` with `force_auto_send` and the `AutoSendAuth` token. |
-| `wear.WearSmsListenerService` | Wearable Data Layer receiver for the watch companion; validates the payload and trampolines to `SmsHandlerActivity` with `force_auto_send` and the `AutoSendAuth` token. See GALAXY-WATCH-SMS.md. |
+| `wear.WearSmsListenerService` | Wearable Data Layer receiver for the watch companion; validates the payload and trampolines to `SmsHandlerActivity` with `force_auto_send` and the `AutoSendAuth` token. `wear.WearRequestLog` keeps the request ids on disk, so a redelivery is reviewed, never auto-sent again. See GALAXY-WATCH-SMS.md. |
 
 ## Key Design Decisions
 

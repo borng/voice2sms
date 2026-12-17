@@ -187,6 +187,7 @@ public class SourceSafetyTest {
                 "getWebView"};
         for (String file : new String[]{
                 "wear/WearSmsListenerService.java",
+                "wear/WearRequestLog.java",
                 "wear/WearPayloadValidator.java"}) {
             String src = stripComments(read(file));
             for (String f : forbidden) {
@@ -223,8 +224,8 @@ public class SourceSafetyTest {
 
         String service = stripComments(read("wear/WearSmsListenerService.java"));
         assertTrue(
-                "WearSmsListenerService must maintain a seen-set for requestId dedup",
-                service.contains("SEEN") && service.contains("putIfAbsent"));
+                "WearSmsListenerService must claim every requestId in the persisted WearRequestLog",
+                service.contains("WearRequestLog.get(this).claim(req.requestId,"));
         assertTrue(
                 "WearSmsListenerService must emit a duplicate ack status",
                 service.contains("STATUS_DUPLICATE"));
