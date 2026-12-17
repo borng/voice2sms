@@ -128,8 +128,8 @@ public final class ShareDriver {
     private String rememberedName;
     private boolean nextClicked;
 
-    private boolean clickPending;
-    private long clickAtMs;
+    /** Times of own CLICK steps whose click event hasn't been seen yet, oldest first. */
+    private final List<Long> ownClicks = new ArrayList<>();
 
     // ------------------------------------------------------------------ cleanup state
 
@@ -211,15 +211,20 @@ public final class ShareDriver {
 
     /**
      * A TYPE_VIEW_CLICKED event from GV (OD87B): the first one within {@link #OWN_CLICK_WINDOW_MS} after
-     * an own CLICK step is the driver's; any other is a takeover.
+     * an own CLICK step is the driver's; any other is a takeover. {@code nowMs} is when the event arrived,
+     * about 110 ms after its click, so the next own click can come in between: an event belongs to the
+     * latest own click before it, and uses up that click's allowance and every older one.
      */
     public Step onClickEvent(long nowMs) {
         if (isFinished()) return Step.NONE;
-        if (clickPending && nowMs - clickAtMs <= OWN_CLICK_WINDOW_MS) {
-            clickPending = false;
+        for (int i = ownClicks.size() - 1; i >= 0; i--) {
+            long age = nowMs - ownClicks.get(i);
+            if (age < 0) continue; // the event predates this click
+            if (age > OWN_CLICK_WINDOW_MS) break;
+            ownClicks.subList(0, i + 1).clear();
             return Step.NONE;
         }
-        clickPending = false;
+        ownClicks.clear();
         // Mid-cleanup, once the body was cleared out of GV, the text must still reach the WebView.
         if (state == State.CLEANUP && clearProven) return fallback();
         return takeover();
@@ -370,7 +375,7 @@ public final class ShareDriver {
         cleanupReason = reason;
         cleanupStepMs = nowMs;
         clearPhaseDone = !nextClicked; // the clear is for after Next only
-        // OD100: keep clickPending; the event for our own last click (often Next) can arrive after
+        // OD100: keep ownClicks; the event for our own last click (often Next) can arrive after
         // the first look that aborts, and must not read as a takeover mid-cleanup.
     }
 
@@ -470,15 +475,14 @@ public final class ShareDriver {
     }
 
     private Step click(Target target, UiNode node, long nowMs) {
-        clickPending = true;
-        clickAtMs = nowMs;
+        ownClicks.add(nowMs);
         stageStartMs = nowMs;
         return new Step(Action.CLICK, target, node, null, null, null);
     }
 
     private Step takeover() {
         state = State.DEAD;
-        clickPending = false;
+        ownClicks.clear();
         return new Step(Action.STOP, null, null, null, Reason.TAKEOVER, TOAST_TOOK_OVER);
     }
 

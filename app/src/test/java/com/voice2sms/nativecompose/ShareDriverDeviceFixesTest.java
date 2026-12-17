@@ -75,4 +75,40 @@ public class ShareDriverDeviceFixesTest {
         assertEquals("SUGGESTION_ROW", d.screen(parse(newMessageUnknown(NATIONAL, DISPLAY)), GV,
                 1000 + ShareDriver.SEND_TO_WAIT_MS).target);
     }
+
+    /**
+     * S22, 2026-12-17: click events reach the service about 110 ms after the click. The suggestion row's
+     * event (stamped before Next was clicked) was handled after it and used up Next's allowance, so Next's
+     * own event read as the user taking over.
+     */
+    @Test public void aSuggestionClickEventHandledAfterNextDoesNotUseUpNextsOwnEvent() {
+        Drv d = clickedRowThenNext();
+        assertEquals("the row's event, stamped before Next", "NONE", d.click(2110).action);
+        assertEquals("Next's own event", "NONE", d.click(2265).action);
+        assertEquals("DONE", d.screen(parse(thread(NAME, BODY)), GV, 2600).action);
+    }
+
+    @Test public void aThirdClickEventAfterTheRowAndNextIsStillATakeover() {
+        Drv d = clickedRowThenNext();
+        d.click(2110);
+        d.click(2265);
+        assertEquals("STOP", d.click(2300).action);
+    }
+
+    @Test public void nextsOwnEventLeavesNoAllowanceFromAnOlderClick() {
+        Drv d = clickedRowThenNext();
+        assertEquals("Next's own event", "NONE", d.click(2265).action);
+        assertEquals("the row's unused allowance does not cover a user tap", "STOP", d.click(2300).action);
+    }
+
+    /** Row clicked at 2000, Next at 2156; neither click event delivered yet. */
+    private static Drv clickedRowThenNext() {
+        Drv d = Drv.standard(0);
+        d.screen(parse(selectConversation()), GV, 500);
+        d.click(610);
+        assertEquals("SET_TEXT_TO", d.screen(parse(newMessageNoRows("")), GV, 1600).action);
+        assertEquals("SUGGESTION_ROW", d.screen(parse(newMessageWithRow(NATIONAL, NAME, DISPLAY)), GV, 2000).target);
+        assertEquals("NEXT", d.screen(parse(picked(NAME, true)), GV, 2156).target);
+        return d;
+    }
 }
