@@ -219,14 +219,14 @@ public final class ShareDriver {
 
     /**
      * A TYPE_VIEW_CLICKED event from GV (OD87B): the first one within {@link #OWN_CLICK_WINDOW_MS} after
-     * an own CLICK step is the driver's; any other is a takeover. {@code nowMs} is when the event arrived,
-     * about 110 ms after its click, so the next own click can come in between: an event belongs to the
-     * latest own click before it, and uses up that click's allowance and every older one.
+     * an own CLICK step is the driver's; any other is a takeover. {@code eventMs} is the event's own
+     * uptime stamp. It is delivered about 110 ms later, so the next own click can come in between: an event
+     * belongs to the latest own click before it, and uses up that click's allowance and every older one.
      */
-    public Step onClickEvent(long nowMs) {
+    public Step onClickEvent(long eventMs) {
         if (isFinished()) return Step.NONE;
         for (int i = ownClicks.size() - 1; i >= 0; i--) {
-            long age = nowMs - ownClicks.get(i);
+            long age = eventMs - ownClicks.get(i);
             if (age < 0) continue; // the event predates this click
             if (age > OWN_CLICK_WINDOW_MS) break;
             ownClicks.subList(0, i + 1).clear();

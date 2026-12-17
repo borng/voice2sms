@@ -188,7 +188,7 @@ public final class NativeComposeDriver {
         CharSequence pkg = event.getPackageName();
         boolean gv = pkg != null && ShareDriver.GV_PACKAGE.contentEquals(pkg);
         if (gv && type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            final long at = SystemClock.uptimeMillis();
+            final long at = event.getEventTime(); // when it was clicked, not when it got here
             w.post(new Runnable() {
                 @Override public void run() {
                     onClick(at);

@@ -78,12 +78,12 @@ public class ShareDriverDeviceFixesTest {
 
     /**
      * S22, 2026-12-17: click events reach the service about 110 ms after the click. The suggestion row's
-     * event (stamped before Next was clicked) was handled after it and used up Next's allowance, so Next's
+     * event (from before Next was clicked) was handled after it and used up Next's allowance, so Next's
      * own event read as the user taking over.
      */
     @Test public void aSuggestionClickEventHandledAfterNextDoesNotUseUpNextsOwnEvent() {
         Drv d = clickedRowThenNext();
-        assertEquals("the row's event, stamped before Next", "NONE", d.click(2110).action);
+        assertEquals("the row's event, from before Next", "NONE", d.click(2110).action);
         assertEquals("Next's own event", "NONE", d.click(2265).action);
         assertEquals("DONE", d.screen(parse(thread(NAME, BODY)), GV, 2600).action);
     }
@@ -110,5 +110,19 @@ public class ShareDriverDeviceFixesTest {
         assertEquals("SUGGESTION_ROW", d.screen(parse(newMessageWithRow(NATIONAL, NAME, DISPLAY)), GV, 2000).target);
         assertEquals("NEXT", d.screen(parse(picked(NAME, true)), GV, 2156).target);
         return d;
+    }
+
+    /**
+     * The driver orders click events against its own clicks, so it needs when the click happened. Delivery
+     * adds the service's notificationTimeout plus any main-thread stall, which can pass the next click.
+     */
+    @Test public void theAdapterPassesTheClickEventsOwnTime() throws Exception {
+        String src = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
+                "src/main/java/com/voice2sms/nativecompose/NativeComposeDriver.java")),
+                java.nio.charset.StandardCharsets.UTF_8);
+        int from = src.indexOf("type == AccessibilityEvent.TYPE_VIEW_CLICKED");
+        String branch = src.substring(from, src.indexOf("return;", from));
+        org.junit.Assert.assertTrue(branch.contains("final long at = event.getEventTime();"));
+        assertFalse("delivery time is not the click's time", branch.contains("uptimeMillis"));
     }
 }
