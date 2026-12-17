@@ -134,21 +134,9 @@ public class SmsHandlerActivity extends Activity {
                     body = queryBody;
                 }
             } else {
-                // Opaque URI — parse query manually from scheme-specific part
-                // e.g. smsto:+1234?body=Hello
-                String ssp2 = data.getSchemeSpecificPart();
-                if (ssp2 != null && ssp2.contains("body=")) {
-                    int bodyIdx = ssp2.indexOf("body=");
-                    String bodyVal = ssp2.substring(bodyIdx + 5);
-                    int ampIdx = bodyVal.indexOf('&');
-                    if (ampIdx >= 0) bodyVal = bodyVal.substring(0, ampIdx);
-                    try {
-                        body = java.net.URLDecoder.decode(bodyVal, "UTF-8");
-                    } catch (Exception e) {
-                        body = bodyVal;
-                    }
-                    if (BuildConfig.DEBUG) Log.d(TAG, "Parsed body from opaque URI");
-                }
+                // Opaque URI, e.g. smsto:+1234?body=Hello
+                body = SmsUriBody.parse(data.getEncodedSchemeSpecificPart());
+                if (BuildConfig.DEBUG && body != null) Log.d(TAG, "Parsed body from opaque URI");
             }
         }
 
