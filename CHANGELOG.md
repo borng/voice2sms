@@ -14,6 +14,17 @@ Gemini: only a tap on Send sends.
   card title Voice2SMS looked for, so tapping **Send** on the card sent nothing.
   The card is now recognized by its Send button plus a line with the phone
   number.
+- **A watch message is never sent twice by itself.** If the watch delivered the
+  same request again after Voice2SMS had restarted, or (after heavy use) more
+  than five minutes later, it was sent a second time. Voice2SMS now remembers
+  each watch request on the phone, and shows a late repeat once as "Watch message
+  may already be sent" for you to review.
+- **A watch message that is not sent is shown.** One over the limit of 10 per
+  minute was dropped; it now appears as "Watch message not sent", ready to
+  review.
+- Voice2SMS no longer crashes on Android 7 when it creates the Google Voice
+  screen.
+- Voice2SMS can be installed on devices without a phone radio.
 
 ### Changed
 
@@ -27,6 +38,44 @@ Gemini: only a tap on Send sends.
   text on the card at that moment, not one remembered from an earlier card, and
   sends nothing when the card on screen is not a text message. Voice2SMS reads
   only Gemini's own window for this.
+
+## 2.1.0
+
+Open SMS links in the Google Voice app, and a countdown with Undo before voice
+auto-sends.
+
+### Added
+
+- **Open SMS links in.** Choose whether `sms:` links open in Voice2SMS's Google
+  Voice screen or in the Google Voice app, in the setup wizard or in Settings →
+  Default SMS app. With the app chosen, the Voice2SMS accessibility service picks
+  the account and recipient in Google Voice and fills in the text; it never taps
+  Send. If Google Voice cannot be driven, the message opens in Voice2SMS instead.
+  After three such failures in a row from a changed Google Voice layout,
+  Settings asks you to choose again.
+- **Countdown with Undo.** Voice auto-sends (Gemini, the watch, call quick-reply)
+  now wait 3 seconds, with Undo in a notification and on screen; Back also
+  undoes. Settings → **Delay voice auto-sends** turns it off or sets 2, 3, 5 or
+  10 seconds. Undo keeps the text for review and copies it to the clipboard.
+- **Not sent** and **May not have been sent** notifications say why an auto-send
+  stopped, also when Voice2SMS was closed before sending. Nothing is retried by
+  itself.
+
+### Changed
+
+- "Sent to …" appears only after Send was clicked in Google Voice, not before the
+  screen opens.
+- The text of a pending auto-send and the new Google Voice app settings are
+  excluded from Android backup and device transfer.
+
+### Fixed
+
+- Choosing **Modify** or **Edit** in Gemini no longer lets the unedited text be
+  sent as well.
+- Gemini's card for a number without a contact shows the number twice; the second
+  copy is no longer taken as the message.
+- A recipient that Google Voice shows only by name is recognized before an
+  auto-send.
 
 ## 2.0.0
 
