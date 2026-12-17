@@ -224,6 +224,37 @@ final class NcFixtures {
                 "desc=\"Details\"(7)");
     }
 
+    private static final String NEW_COMPOSE_COMPOSER = "android.widget.EditText id=null text=\"<w3>, <w3> you";
+    private static final String CHIP_2 = "CLICK b=[528,256][865,391]";
+
+    /**
+     * Google Voice 2026.11.29 after Next for a recipient set with no conversation yet: still titled "New
+     * message", the recipient chips in To, the shared body in the composer, no Next and no call action.
+     */
+    static String newComposeGroup(String chip1, String chip2, String composer) {
+        String d = load("share_new_compose_group");
+        d = sub(d, "b=[258,298][483,349]", "text=\"<w7> <w4>\"(12)", "text=" + q(chip1));
+        d = sub(d, "b=[630,298][831,349]", "text=\"<w6> <w4>\"(11)", "text=" + q(chip2));
+        return sub(d, NEW_COMPOSE_COMPOSER, "text=\"<w3>, <w3> you <w4> <w4> <w3> <w5> <w2> <w8>?\"(45)",
+                "text=" + q(composer));
+    }
+
+    /** The same screen with one recipient (the captured group screen without its second chip). */
+    static String newCompose(String chip, String composer) {
+        String d = removeSubtree(newComposeGroup(chip, "unused", composer), CHIP_2);
+        return sub(d, null, "text=\"MMS\"(3)", "text=\"SMS\"(3)");
+    }
+
+    /** {@link #newCompose} before the chip has been drawn: the To row holds only its label. */
+    static String newComposeNoChip(String composer) {
+        return removeSubtree(newCompose(NAME, composer), "CLICK b=[156,256][517,391]");
+    }
+
+    /** {@link #newCompose} with the cursor in the composer. */
+    static String newComposeFocused(String chip, String composer) {
+        return sub(newCompose(chip, composer), "b=[192,1996][719,2131]", "EDITABLE CLICK", "EDITABLE FOCUSED CLICK");
+    }
+
     // ------------------------------------------------------------------ UiNode (pinned additive API)
 
     static UiNode parse(String dump) {

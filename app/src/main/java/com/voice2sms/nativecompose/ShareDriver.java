@@ -19,13 +19,15 @@ import java.util.Map;
  *
  * <p>Route: [ACCOUNT chooser] → SELECT ("New conversation") → NEW_MESSAGE (SET_TEXT the national
  * digits on To, click the first suggestion row whose number, or "Send to &lt;number&gt;", normalizes to
- * the request E.164) → PICKED (chip is ours, click Next once enabled) → THREAD (Phase 1
- * {@link ComposeThreadMatcher} HIGH, F2 title check, composer = body) → DONE. The driver never clicks a
+ * the request E.164) → PICKED (chip is ours, click Next once enabled) → THREAD → DONE. After Next, Google
+ * Voice shows one of two screens: the conversation (Phase 1 {@link ComposeThreadMatcher} HIGH, F2 title
+ * check, composer = body), or, since 2026.11.29, a "New message" screen that keeps the recipient chip in
+ * To and holds the body in its composer (ready only with our one chip and composer = body). The driver never clicks a
  * send control: its click targets are exactly the five {@link Target}s (I1).
  *
  * <p>Every abort runs CLEANUP (OD86): (1) after Next only, clear the one editable that holds exactly the
  * body and read back ""; (2) Back while the active root is GV with root pane "Select conversation", at
- * most twice, never off GV; (3) one FALLBACK. Takeover (an unexpected recognized screen, a missing own
+ * most twice (three times from the "New message" screen after Next), never off GV; (3) one FALLBACK. Takeover (an unexpected recognized screen, a missing own
  * write, a foreign click) stops with no clear and no fallback, except OD87A (a wrong thread holding
  * exactly the body: clear, cleanup, fallback WRONG_THREAD).
  *
@@ -43,12 +45,15 @@ public final class ShareDriver {
     public static final long OWN_CLICK_WINDOW_MS = 1000;
     /** Most Backs CLEANUP takes out of the share task. */
     public static final int MAX_BACKS = 2;
+    /** The same from the "New message" screen after Next: the picker is still under it. */
+    static final int MAX_BACKS_NEW_COMPOSE = 3;
     /** Nearest ancestor with ACTION_CLICK, at most this many levels up (OD82). */
     static final int MAX_CLICK_LEVELS_UP = 3;
 
     static final String PANE_SELECT = "Select conversation";
     static final String TEXT_NEW_CONVERSATION = "New conversation";
     static final String TEXT_NEW_MESSAGE = "New message";
+    static final String TEXT_TO = "To:";
     static final String TEXT_NEXT = "Next";
     static final String SEND_TO_PREFIX = "Send to ";
     static final String ID_ACCOUNT_SUBTITLE = "account_view_subtitle";
@@ -140,6 +145,7 @@ public final class ShareDriver {
     private boolean clearProven;
     private int[] clearedBounds;
     private int backs;
+    private boolean sawNewCompose;
     private boolean draftMayRemain;
 
     public ShareDriver(String requestId, String e164, String body, String account, long startMs) {
@@ -167,6 +173,7 @@ public final class ShareDriver {
     public Step onScreen(UiNode root, String rootPackage, long nowMs) {
         if (isFinished()) return Step.NONE;
         Snap s = new Snap(root, rootPackage);
+        if (s.kind == Kind.NEW_COMPOSE) sawNewCompose = true;
         if (state == State.CLEANUP) return cleanup(s, nowMs);
         if (timedOut(nowMs)) {
             enterCleanup(timeoutReason(), nowMs);
@@ -190,18 +197,19 @@ public final class ShareDriver {
                 return Step.NONE;
             case SELECT:
                 if (s.kind == Kind.NEWMSG) return writeTo(s, nowMs);
-                if (s.kind == Kind.CHOOSER || s.kind == Kind.THREAD) return takeover();
+                if (s.kind == Kind.CHOOSER || s.isAfterNext()) return takeover();
                 return Step.NONE;
             case NEW_MESSAGE:
                 if (s.kind == Kind.NEWMSG) return newMessage(s, nowMs);
-                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.kind == Kind.THREAD) return takeover();
+                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.isAfterNext()) return takeover();
                 return Step.NONE;
             case PICKED:
                 if (s.kind == Kind.NEWMSG) return picked(s, nowMs);
-                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.kind == Kind.THREAD) return takeover();
+                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.isAfterNext()) return takeover();
                 return Step.NONE;
             case THREAD:
                 if (s.kind == Kind.THREAD) return thread(s, nowMs);
+                if (s.kind == Kind.NEW_COMPOSE) return newCompose(s, nowMs);
                 if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT) return takeover();
                 return Step.NONE;
             default:
@@ -356,16 +364,32 @@ public final class ShareDriver {
     /** After Next: F2 title check, then composer = body → DONE. */
     private Step thread(Snap s, long nowMs) {
         ComposeThreadMatcher.Result r = s.thread;
-        if (isOurRecipient(r.title)) {
-            if (normalize(r.draft).equals(normalize(body))) {
-                state = State.DONE;
-                return new Step(Action.DONE, null, null, null, null, null);
-            }
-            state = State.DEAD;
-            return new Step(Action.STOP, null, null, null, Reason.COMPOSER_TEXT, TOAST_HAD_TEXT);
-        }
+        if (isOurRecipient(r.title)) return composerCheck(r.draft);
         if (s.editablesHolding(body).size() == 1) return abortNow(Reason.WRONG_THREAD, s, nowMs); // OD87A
         return takeover();
+    }
+
+    /**
+     * After Next, when GV stays on "New message": ready only with exactly one chip, ours, and composer =
+     * body. No chip or no text yet = still loading. Any other recipient set is the wrong conversation.
+     */
+    private Step newCompose(Snap s, long nowMs) {
+        List<String> chips = s.newComposeChips;
+        String draft = s.newComposer.text;
+        if (chips.isEmpty() || normalize(draft).isEmpty()) return Step.NONE;
+        if (chips.size() == 1 && isOurRecipient(chips.get(0))) return composerCheck(draft);
+        if (s.editablesHolding(body).size() == 1) return abortNow(Reason.WRONG_THREAD, s, nowMs); // OD87A
+        return takeover();
+    }
+
+    /** Our recipient is confirmed: DONE with exactly the body, else STOP and leave the text alone. */
+    private Step composerCheck(String draft) {
+        if (normalize(draft).equals(normalize(body))) {
+            state = State.DONE;
+            return new Step(Action.DONE, null, null, null, null, null);
+        }
+        state = State.DEAD;
+        return new Step(Action.STOP, null, null, null, Reason.COMPOSER_TEXT, TOAST_HAD_TEXT);
     }
 
     // ------------------------------------------------------------------ CLEANUP (OD86)
@@ -409,7 +433,7 @@ public final class ShareDriver {
             }
         }
         if (gv && s.root != null && PANE_SELECT.equals(s.root.paneTitle)) {
-            if (backs < MAX_BACKS) {
+            if (backs < (sawNewCompose ? MAX_BACKS_NEW_COMPOSE : MAX_BACKS)) {
                 backs++;
                 return new Step(Action.BACK, null, null, null, null, null);
             }
@@ -612,7 +636,7 @@ public final class ShareDriver {
 
     // ------------------------------------------------------------------ screen signatures
 
-    private enum Kind { FOREIGN, CHOOSER, SELECT, NEWMSG, THREAD, OTHER }
+    private enum Kind { FOREIGN, CHOOSER, SELECT, NEWMSG, NEW_COMPOSE, THREAD, OTHER }
 
     /** One classified root (R3 signatures over the fixture README). */
     private final class Snap {
@@ -622,6 +646,9 @@ public final class ShareDriver {
         final Map<UiNode, UiNode> parent = new IdentityHashMap<>();
         UiNode to;
         ComposeThreadMatcher.Result thread;
+        /** NEW_COMPOSE only: the message box and the To row's texts other than its label. */
+        UiNode newComposer;
+        List<String> newComposeChips;
 
         Snap(UiNode root, String pkg) {
             this.root = root;
@@ -642,6 +669,8 @@ public final class ShareDriver {
         private Kind classify() {
             if (!withViewId(ID_ACCOUNT_SUBTITLE).isEmpty()) return Kind.CHOOSER;
             if (PANE_SELECT.equals(root.paneTitle) && newConversationButton() != null) return Kind.SELECT;
+            // Before NEWMSG: with the cursor in its composer this screen would pass for the picker.
+            if (isNewCompose()) return Kind.NEW_COMPOSE;
             if (byText(TEXT_NEW_MESSAGE) != null) {
                 for (UiNode n : flat) {
                     if (n.editable && n.focused) {
@@ -656,6 +685,45 @@ public final class ShareDriver {
                 return Kind.THREAD;
             }
             return Kind.OTHER;
+        }
+
+        /** A screen only Next leads to. */
+        boolean isAfterNext() {
+            return kind == Kind.THREAD || kind == Kind.NEW_COMPOSE;
+        }
+
+        /**
+         * "New message" after Next: the title, a "To:" row, and exactly one editable, a writable
+         * EditText below that row. On the picker the one editable is the To field, inside the row.
+         */
+        private boolean isNewCompose() {
+            UiNode composer = null;
+            UiNode label = null;
+            boolean title = false;
+            for (UiNode n : flat) {
+                if (n.editable) {
+                    if (composer != null) return false;
+                    composer = n;
+                } else if (n.text != null) {
+                    String t = n.text.trim();
+                    if (TEXT_NEW_MESSAGE.equals(t)) title = true;
+                    if (label == null && TEXT_TO.equals(t)) label = n;
+                }
+            }
+            UiNode row = label != null ? parent.get(label) : null;
+            if (!title || row == null || composer == null || inside(composer, row)) return false;
+            if (!composer.isClass("EditText") || !composer.hasAction(UiNode.ACTION_SET_TEXT) || !composer.visible
+                    || composer.top() < row.bottom()) {
+                return false;
+            }
+            newComposer = composer;
+            newComposeChips = new ArrayList<>();
+            List<UiNode> inRow = new ArrayList<>();
+            flatten(row, inRow);
+            for (UiNode n : inRow) {
+                if (n != label && n.text != null && !n.text.trim().isEmpty()) newComposeChips.add(n.text);
+            }
+            return true;
         }
 
         List<UiNode> withViewId(String id) {

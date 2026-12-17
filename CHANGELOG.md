@@ -4,6 +4,21 @@ All notable changes to Voice2SMS. Versions match the `v*` git tags; each tag
 publishes the phone APK (and, from 1.5.0, the Wear OS companion APK) as a
 GitHub Release.
 
+## Unreleased
+
+### Fixed
+
+- **Opening SMS links in the Google Voice app works with Google Voice
+  2026.11.29.** For some recipients Google Voice now stays on **New message**
+  after the recipient is chosen instead of opening a conversation. Voice2SMS
+  did not recognize that screen: after 4 seconds it cleared the text and opened
+  its own page, and three of those in a row turned on "Google Voice changed".
+  It now accepts the screen when it shows only your recipient and your text.
+  Any other recipient, or more than one, is still cleared and opened in
+  Voice2SMS.
+- **No more false "You took over".** Voice2SMS could mistake the report of its
+  own tap on **Next** for yours and stop filling in Google Voice.
+
 ## 2.1.1
 
 Gemini: only a tap on Send sends.
