@@ -2,6 +2,7 @@
 <!-- One Scheduled messages card row (D55): time column (small day, bold time) | bold name (+ amber
      Held tag) and the first line of text, or the hold reason for a HELD row | chevron. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:background="?android:attr/selectableItemBackground"
@@ -95,5 +96,5 @@
         android:layout_marginStart="8dp"
         android:importantForAccessibility="no"
         android:src="@drawable/sendlater_ic_chevron_right"
-        android:tint="@color/sendlater_home_card_text_secondary" />
+        app:tint="@color/sendlater_home_card_text_secondary" />
 </LinearLayout>
