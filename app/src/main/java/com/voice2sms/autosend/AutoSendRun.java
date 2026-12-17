@@ -112,10 +112,17 @@ public final class AutoSendRun implements AutoSendUndo.Target {
     public String onIntent(boolean authorized, String recipient, String body, String wearId) {
         if (req != null) {
             SendCountdown.State s = countdown.state(req.id);
+            boolean same = AutoSendRequest.same(req.recipient, req.body, recipient, body);
             if (s == SendCountdown.State.PENDING || s == SendCountdown.State.COUNTING) {
-                if (authorized && AutoSendRequest.same(req.recipient, req.body, recipient, body)) return req.id;
+                if (authorized && same) return req.id;
                 end(AutoSendTexts.Ended.SUPERSEDED);
             } else if (s != SendCountdown.State.FIRED) {
+                if (s == SendCountdown.State.IDLE && !same) {
+                    // Replaced while its page was still loading: a confirmed message never goes
+                    // away unseen.
+                    AutoSendNotices.notSent(ctx, notificationId(req), req.recipient, req.body,
+                            AutoSendTexts.endedWhy(AutoSendTexts.Ended.SUPERSEDED));
+                }
                 req = null; // minted but never accepted
             }
         }
@@ -125,6 +132,12 @@ public final class AutoSendRun implements AutoSendUndo.Target {
         readyNonce = null;
         req = new Req(AutoSendRequest.mintId(), recipient, body, wearId);
         return req.id;
+    }
+
+    private static int notificationId(Req r) {
+        return r.wearId != null
+                ? WearSmsListenerService.notificationIdFor(r.wearId)
+                : AutoSendNotices.notificationId(r.id);
     }
 
     /** The current request id (minted, accepted or running), or null. */
@@ -165,9 +178,7 @@ public final class AutoSendRun implements AutoSendUndo.Target {
         }
         req.ui = SendCountdownPrefs.isEnabled(ctx);
         req.durationMs = durationMs(req.ui);
-        req.notifId = req.wearId != null
-                ? WearSmsListenerService.notificationIdFor(req.wearId)
-                : AutoSendNotices.notificationId(req.id);
+        req.notifId = notificationId(req);
         req.who = AutoSendNotices.who(ctx, req.recipient);
         OWNERS.put(req.id, this);
         AutoSendUndo.attach(this);

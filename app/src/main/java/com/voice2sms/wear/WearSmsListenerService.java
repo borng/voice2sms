@@ -228,23 +228,21 @@ public class WearSmsListenerService extends WearableListenerService {
     //  Notification (always posted — user-facing recovery path)
     // =================================================================
 
-    /** False when the user has turned these off or Android would not show one. */
+    /**
+     * False when Android would not show it. Not governed by show_autosend_notification, which hides
+     * "Sent" notices: Android can block the launch without telling us, and then this is all there is.
+     */
     private boolean postSendNotification(WearPayloadValidator.Request req, Intent contentIntent) {
-        if (!androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
-                .getBoolean("show_autosend_notification", true)) return false;
-        return post(req, contentIntent, "Tap to send via Google Voice", preview(req));
+        return post(req, contentIntent, null, "Tap to send via Google Voice", preview(req));
     }
 
-    /**
-     * Not governed by show_autosend_notification: this is not a "sent" notice, it is the only sign
-     * of a message that was not sent.
-     */
+    /** A "not sent" notice is the only sign of its message, so it gets a slot of its own (the tag). */
     private boolean postReviewNotification(WearPayloadValidator.Request req, Intent reviewIntent,
             boolean maybeSent) {
         return maybeSent
-                ? post(req, reviewIntent, "Watch message may already be sent",
+                ? post(req, reviewIntent, null, "Watch message may already be sent",
                         preview(req) + "\nCheck Google Voice first. Tap to review.")
-                : post(req, reviewIntent, "Watch message not sent",
+                : post(req, reviewIntent, req.requestId, "Watch message not sent",
                         preview(req) + "\nTap to review and send.");
     }
 
@@ -252,8 +250,9 @@ public class WearSmsListenerService extends WearableListenerService {
         return truncate(req.phone + " — " + req.body, 80);
     }
 
-    /** Posts in the request's slot; false when Android would not show it. */
-    private boolean post(WearPayloadValidator.Request req, Intent contentIntent, String title, String text) {
+    /** Posts in the request's slot (under {@code tag}); false when Android would not show it. */
+    private boolean post(WearPayloadValidator.Request req, Intent contentIntent, String tag,
+            String title, String text) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return false;
 
@@ -289,7 +288,7 @@ public class WearSmsListenerService extends WearableListenerService {
 
         // Mask to NOTIF_SLOT_MASK so the notify ID stays in a small reserved range and
         // re-posts of the same requestId collapse into a single notification slot.
-        nm.notify(NOTIF_ID_BASE + (id & NOTIF_SLOT_MASK), notif);
+        nm.notify(tag, NOTIF_ID_BASE + (id & NOTIF_SLOT_MASK), notif);
         return true;
     }
 

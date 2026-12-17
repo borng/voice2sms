@@ -359,6 +359,24 @@ public class AutoSendWiringSourceTest {
         assertFalse("no 'Sent via Google Voice' text in SmsHandlerActivity", src.contains("Sent via Google Voice"));
     }
 
+    @Test
+    public void aRequestReplacedBeforeItsPageLoaded_isReportedNotSent() throws IOException {
+        String run = stripCode(read(JAVA.resolve("autosend/AutoSendRun.java")));
+        String on = javaMethod(run, "public String onIntent\\s*\\([^)]*\\)\\s*\\{");
+        int idle = on.indexOf("s == SendCountdown.State.IDLE && !same");
+        assertTrue("a different intent over a never-accepted request", idle > 0);
+        assertTrue(on.substring(idle, on.indexOf("req = null", idle)).contains("AutoSendNotices.notSent("));
+    }
+
+    @Test
+    public void sentWithItsChannelBlocked_stillTakesDownTheTapToSendNotice() throws IOException {
+        String sent = javaMethod(stripCode(read(JAVA.resolve("AutoSendNotifier.java"))),
+                "public static void showSent\\s*\\([^)]*\\)\\s*\\{");
+        int blocked = sent.indexOf("channelBlocked(nm)");
+        assertTrue(blocked > 0);
+        assertTrue(sent.indexOf("nm.cancel(notifId)", blocked) > 0);
+    }
+
     // ------------------------------------------------------------------ Wear fallback (R10, AC7)
 
     @Test
@@ -366,7 +384,7 @@ public class AutoSendWiringSourceTest {
         String src = stripCode(read(WEAR));
         assertTrue("the fallback goes through the shared post()",
                 javaMethod(src, "private boolean postSendNotification\\s*\\([^)]*\\)\\s*\\{")
-                        .contains("return post(req, contentIntent, "));
+                        .contains("return post(req, contentIntent, null, "));
         String post = javaMethod(src, "private boolean post\\s*\\([^)]*\\)\\s*\\{");
         assertTrue("content intent stays an activity PendingIntent", post.contains("PendingIntent.getActivity("));
         assertTrue("content intent stays attached", post.contains("setContentIntent("));

@@ -62,6 +62,17 @@ public class WearRedeliverySourceTest {
                 h.contains("if (!launched && !posted)"));
     }
 
+    @Test public void theFallbackNoticeDoesNotDependOnTheSentNoticeSetting() throws IOException {
+        // That setting hides "Sent"; a blocked launch without this notice would lose the message.
+        assertFalse(service().contains("show_autosend_notification"));
+    }
+
+    @Test public void notSentNoticesCannotOverwriteEachOther() throws IOException {
+        String p = method(service(), "private boolean postReviewNotification(");
+        assertTrue("tagged with the request id",
+                p.contains("post(req, reviewIntent, req.requestId, \"Watch message not sent\""));
+    }
+
     @Test public void aRateLimitedMessageIsShown() throws IOException {
         String h = method(service(), "private void handleRequest(");
         String limited = h.substring(h.indexOf("if (!allowRate("));
