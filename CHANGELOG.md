@@ -11,7 +11,7 @@ Gemini: only a tap on Send sends.
 ### Fixed
 
 - **Gemini's SMS card is recognized again.** Gemini 17.78 and later dropped the
-  card title Voice2SMS looked for, so tapping **Send** on the card sent nothing.
+  card title Voice2SMS looked for, so tapping **Send** on the card could send nothing.
   The card is now recognized by its Send button plus a line with the phone
   number.
 - **A watch message is never sent twice by itself.** If the watch delivered the
@@ -19,12 +19,18 @@ Gemini: only a tap on Send sends.
   than five minutes later, it was sent a second time. Voice2SMS now remembers
   each watch request on the phone, and shows a late repeat once as "Watch message
   may already be sent" for you to review.
-- **A watch message that is not sent is shown.** One over the limit of 10 per
+- **Watch messages over the limit are shown.** One over the limit of 10 per
   minute was dropped; it now appears as "Watch message not sent", ready to
   review.
+- **Text with `&` is no longer cut short.** "Salt & pepper" sent from Gemini's
+  card went out as "Salt", and a `+` became a space.
+- A message replaced by another while Google Voice was still loading now shows
+  "Not sent" instead of disappearing.
+- The watch's "Tap to send" notification no longer depends on the setting that
+  hides "Sent" notifications, and is always taken down after the send.
 - Voice2SMS no longer crashes on Android 7 when it creates the Google Voice
   screen.
-- Voice2SMS can be installed on devices without a phone radio.
+- The app no longer declares that it needs a phone radio.
 
 ### Changed
 
