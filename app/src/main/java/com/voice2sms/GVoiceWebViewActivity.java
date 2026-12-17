@@ -146,7 +146,7 @@ public class GVoiceWebViewActivity extends Activity {
      * (Voice2SmsApplication.getOrCreateWebView, before its first load). Never re-added or removed
      * per Activity.
      */
-    static Object pageBridge() {
+    static PageBridge pageBridge() {
         return PAGE_BRIDGE;
     }
 
@@ -435,7 +435,9 @@ public class GVoiceWebViewActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                Log.w(TAG, "Renderer gone! crashed=" + detail.didCrash());
+                // Only Android 8+ calls this; the check also keeps didCrash (API 26) off older ones.
+                boolean crashed = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && detail.didCrash();
+                Log.w(TAG, "Renderer gone! crashed=" + crashed);
                 Voice2SmsApplication app = (Voice2SmsApplication) getApplication();
                 app.onRendererGone();
                 // deliver sec-M1: the document holding the nonce is gone.
