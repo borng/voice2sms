@@ -10,9 +10,11 @@ import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
+import androidx.annotation.OptIn;
 import androidx.webkit.ProcessGlobalConfig;
 import androidx.webkit.Profile;
 import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 /**
@@ -80,6 +82,7 @@ public class Voice2SmsApplication extends Application {
      * Configure WebView to perform startup work asynchronously,
      * reducing UI thread blocking during Application/Activity creation.
      */
+    @OptIn(markerClass = WebViewCompat.ExperimentalAsyncStartUp.class)
     private void configureAsyncStartup() {
         try {
             if (WebViewFeature.isStartupFeatureSupported(this,
@@ -107,6 +110,7 @@ public class Voice2SmsApplication extends Application {
      * the main Handler 1-2ms after the prefetch's onResult callback, killing the
      * process. Reproduced deterministically on WebView 148 with androidx.webkit 1.15.0.
      */
+    @OptIn(markerClass = Profile.ExperimentalWarmUpRendererProcess.class)
     @SuppressWarnings("RestrictedApi")
     private void warmUpRenderer() {
         try {
@@ -138,9 +142,12 @@ public class Voice2SmsApplication extends Application {
             // or remove it (an injected object only reaches the page on its next load).
             singletonWebView.addJavascriptInterface(GVoiceWebViewActivity.pageBridge(), "V2SBridge");
 
-            // Keep renderer alive when Activity is not visible
-            singletonWebView.setRendererPriorityPolicy(
-                    WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            // Keep renderer alive when Activity is not visible. API 26+: on Android 7 the method
+            // does not exist (NoSuchMethodError), and there is no renderer priority to set.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                singletonWebView.setRendererPriorityPolicy(
+                        WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            }
         }
         return singletonWebView;
     }

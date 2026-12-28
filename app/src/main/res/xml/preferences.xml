@@ -206,6 +206,23 @@
                     android:title="Run setup wizard"
                     android:summary="Reopen the first-install setup guide" />
             </PreferenceCategory>
+            <PreferenceCategory android:title="Telegram">
+                <SwitchPreferenceCompat
+                    android:key="telegram_for_contacts"
+                    android:title="Use Telegram for people on Telegram"
+                    android:summaryOn="A contact who is on Telegram gets your message in Telegram. Others get SMS."
+                    android:summaryOff="People get SMS. Group and log contacts with a Telegram link still go to Telegram."
+                    android:defaultValue="false" />
+                <Preference
+                    android:key="telegram_contacts"
+                    android:title="Contacts access"
+                    android:summary="Needed to find Telegram chats from your contacts" />
+                <EditTextPreference
+                    android:key="telegram_routes"
+                    android:title="Telegram routes"
+                    android:dialogTitle="Telegram routes"
+                    android:dialogMessage="One per line:\n212-555-2368 = person\n212-555-2368 = person @username\n801-555-0101 = group CHAT_ID ACCOUNT_ID Group Title\n(ACCOUNT_ID may be -). Lines here win over contacts. A contact with a 555-01xx number and a tg://openmessage link in its website field needs no line here." />
+            </PreferenceCategory>
         </PreferenceScreen>
 
         <PreferenceScreen

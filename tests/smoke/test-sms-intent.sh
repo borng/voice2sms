@@ -30,11 +30,18 @@ set -euo pipefail
 PKG="com.voice2sms"
 ITERATIONS="${ITERATIONS:-3}"
 WAIT_SECS="${WAIT_SECS:-5}"
-RECIPIENT="${RECIPIENT:-+12025550123}"
+RECIPIENT="${RECIPIENT:-+12125552368}"
 BODY="${BODY:-smoke-test}"
 SERIAL="${SERIAL:-}"
 CLEANUP="${CLEANUP:-1}"
 CLEANUP_WAIT_SECS="${CLEANUP_WAIT_SECS:-30}"
+
+# voice2sms never sends a 555-01xx number to Google Voice (Telegram group placeholders), so the
+# WebView would not load and the run would pass without testing anything.
+if [[ "${RECIPIENT//[^0-9]/}" =~ 55501[0-9][0-9]$ ]]; then
+  echo "FAIL: ${RECIPIENT} is a placeholder number (555-01xx); it never reaches Google Voice" >&2
+  exit 2
+fi
 
 if [ -z "${ADB:-}" ]; then
   if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/platform-tools/adb" ]; then

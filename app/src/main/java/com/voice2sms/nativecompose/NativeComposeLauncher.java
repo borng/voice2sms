@@ -57,8 +57,13 @@ public final class NativeComposeLauncher {
         Intent share = new Intent(Intent.ACTION_SEND);
         share.setComponent(new ComponentName(GV_PACKAGE, GV_SHARE_ACTIVITY));
         share.setType("text/plain");
-        share.putExtra(Intent.EXTRA_TEXT, body != null ? body : "");
-        share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // No text: GV 2026.12.13 drops an empty or blank share, so share the placeholder (ShareDriver clears it).
+        share.putExtra(Intent.EXTRA_TEXT,
+                body == null || ShareDriver.normalize(body).isEmpty() ? ShareDriver.PLACEHOLDER : body);
+        // MULTIPLE_TASK: a share that timed out can leave GV's account picker open, holding its text. With
+        // NEW_TASK alone Android brings that picker to the front and drops this share, so the old text would
+        // go to the new recipient. (Not CLEAR_TASK: it could close the conversation the user has open.)
+        share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
         try {
             ctx.startActivity(share);
         } catch (RuntimeException e) {

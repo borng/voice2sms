@@ -9,10 +9,15 @@ import android.os.Bundle;
 import android.util.Log;
 import android.widget.Toast;
 
+import com.voice2sms.autosend.AutoSendNotices;
 import com.voice2sms.autosend.AutoSendPending;
 import com.voice2sms.nativecompose.NativeComposeLauncher;
 import com.voice2sms.nativecompose.NativeComposePrefs;
 import com.voice2sms.nativecompose.NativeRoute;
+import com.voice2sms.telegram.TelegramNotices;
+import com.voice2sms.telegram.TelegramRouting;
+import com.voice2sms.telegram.TelegramSendSession;
+import com.voice2sms.wear.WearSmsListenerService;
 
 /**
  * Transparent activity that handles sms:/smsto: intents.
@@ -134,21 +139,9 @@ public class SmsHandlerActivity extends Activity {
                     body = queryBody;
                 }
             } else {
-                // Opaque URI — parse query manually from scheme-specific part
-                // e.g. smsto:+1234?body=Hello
-                String ssp2 = data.getSchemeSpecificPart();
-                if (ssp2 != null && ssp2.contains("body=")) {
-                    int bodyIdx = ssp2.indexOf("body=");
-                    String bodyVal = ssp2.substring(bodyIdx + 5);
-                    int ampIdx = bodyVal.indexOf('&');
-                    if (ampIdx >= 0) bodyVal = bodyVal.substring(0, ampIdx);
-                    try {
-                        body = java.net.URLDecoder.decode(bodyVal, "UTF-8");
-                    } catch (Exception e) {
-                        body = bodyVal;
-                    }
-                    if (BuildConfig.DEBUG) Log.d(TAG, "Parsed body from opaque URI");
-                }
+                // Opaque URI, e.g. smsto:+1234?body=Hello
+                body = SmsUriBody.parse(data.getEncodedSchemeSpecificPart());
+                if (BuildConfig.DEBUG && body != null) Log.d(TAG, "Parsed body from opaque URI");
             }
         }
 
@@ -162,7 +155,67 @@ public class SmsHandlerActivity extends Activity {
 
         if (BuildConfig.DEBUG) Log.d(TAG, "SmsHandler: recipient=" + recipient
                 + ", body=" + (body != null ? "[present]" : "null"));
+        if (routeToTelegram(recipient, body)) {
+            finish();
+            return;
+        }
         launchWebView(recipient, body);
+    }
+
+    /**
+     * Sends to Telegram when the number has a Telegram route. Also stops
+     * placeholder numbers (555-01xx, used for Telegram group contacts) from
+     * ever reaching Google Voice. Returns true when the message was handled here.
+     */
+    private boolean routeToTelegram(String recipient, String body) {
+        if (recipient == null) return false;
+        // A watch reply is meant to send on its own with the phone in a pocket; Telegram would wait
+        // for a tap nobody makes. So the "people on Telegram" switch skips it (listed numbers and
+        // placeholder chats still go to Telegram).
+        boolean fromWatch = getIntent().hasExtra(WearSmsListenerService.EXTRA_WEAR_REQUEST_ID);
+        // "Send as text" on a Telegram notice: open this one message in Google Voice for review.
+        boolean asText = getIntent().hasCategory(TelegramNotices.CATEGORY_AS_TEXT);
+        TelegramRouting.Decision to = TelegramRouting.forNumber(this, recipient,
+                TelegramRouting.allowsPeople(fromWatch, asText, body));
+        if (to.target == TelegramRouting.Target.GOOGLE_VOICE) {
+            if (asText) {
+                TelegramSendSession.stopFor(recipient, body);
+                TelegramNotices.cancel(this, recipient, body);
+            }
+            return false;
+        }
+        boolean noticed;
+        if (to.target == TelegramRouting.Target.PLACEHOLDER) {
+            noticed = notSent(recipient, body, recipient + " is a placeholder number with no Telegram route.");
+        } else if (to.target == TelegramRouting.Target.ROUTED_IN_LIST) {
+            noticed = notSent(recipient, body, "One of the recipients goes to Telegram. Send to each one separately.");
+        } else if (to.target == TelegramRouting.Target.CONTACT_PROBLEM) {
+            noticed = notSent(recipient, body, to.problem);
+        } else if (to.target == TelegramRouting.Target.NO_TELEGRAM) {
+            noticed = notSent(recipient, body, "Telegram isn't installed.");
+        } else {
+            // The message is handed off: consume Gemini's cached copy (if it matches) so a later
+            // Send tap can't repeat it.
+            GeminiSmsInterceptService.onReviewSendto(recipient, body);
+            // Settle a pending auto-send notice for this compose, as the Google Voice path does.
+            AutoSendPending.onReviewTap(this, getIntent());
+            noticed = TelegramSendSession.start(this, to.route, body);
+        }
+        // The notice above replaces the watch's own. Only for our own intent: this activity is
+        // exported, and another app must not take a watch notice down.
+        if (noticed && AutoSendAuth.isAuthorized(getIntent())) {
+            String wearId = getIntent().getStringExtra("wear_request_id");
+            if (wearId != null) {
+                AutoSendNotices.cancel(this, WearSmsListenerService.notificationIdFor(wearId));
+            }
+        }
+        return true;
+    }
+
+    /** Toast plus a notice that keeps the message; false when the notice can't be shown. */
+    private boolean notSent(String recipient, String body, String why) {
+        Toast.makeText(this, "Not sent. " + why, Toast.LENGTH_LONG).show();
+        return TelegramNotices.notSent(this, recipient, body, why);
     }
 
     private void handleShareIntent(Intent intent) {

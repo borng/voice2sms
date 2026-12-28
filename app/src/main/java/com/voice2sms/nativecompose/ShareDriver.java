@@ -19,13 +19,15 @@ import java.util.Map;
  *
  * <p>Route: [ACCOUNT chooser] → SELECT ("New conversation") → NEW_MESSAGE (SET_TEXT the national
  * digits on To, click the first suggestion row whose number, or "Send to &lt;number&gt;", normalizes to
- * the request E.164) → PICKED (chip is ours, click Next once enabled) → THREAD (Phase 1
- * {@link ComposeThreadMatcher} HIGH, F2 title check, composer = body) → DONE. The driver never clicks a
+ * the request E.164) → PICKED (chip is ours, click Next once enabled) → THREAD → DONE. After Next, Google
+ * Voice shows one of two screens: the conversation (Phase 1 {@link ComposeThreadMatcher} HIGH, F2 title
+ * check, composer = body), or, since 2026.11.29, a "New message" screen that keeps the recipient chip in
+ * To and holds the body in its composer (ready only with our one chip and composer = body). The driver never clicks a
  * send control: its click targets are exactly the five {@link Target}s (I1).
  *
  * <p>Every abort runs CLEANUP (OD86): (1) after Next only, clear the one editable that holds exactly the
  * body and read back ""; (2) Back while the active root is GV with root pane "Select conversation", at
- * most twice, never off GV; (3) one FALLBACK. Takeover (an unexpected recognized screen, a missing own
+ * most twice (three times from the "New message" screen after Next), never off GV; (3) one FALLBACK. Takeover (an unexpected recognized screen, a missing own
  * write, a foreign click) stops with no clear and no fallback, except OD87A (a wrong thread holding
  * exactly the body: clear, cleanup, fallback WRONG_THREAD).
  *
@@ -43,12 +45,15 @@ public final class ShareDriver {
     public static final long OWN_CLICK_WINDOW_MS = 1000;
     /** Most Backs CLEANUP takes out of the share task. */
     public static final int MAX_BACKS = 2;
+    /** The same from the "New message" screen after Next: the picker is still under it. */
+    static final int MAX_BACKS_NEW_COMPOSE = 3;
     /** Nearest ancestor with ACTION_CLICK, at most this many levels up (OD82). */
     static final int MAX_CLICK_LEVELS_UP = 3;
 
     static final String PANE_SELECT = "Select conversation";
     static final String TEXT_NEW_CONVERSATION = "New conversation";
     static final String TEXT_NEW_MESSAGE = "New message";
+    static final String TEXT_TO = "To:";
     static final String TEXT_NEXT = "Next";
     static final String SEND_TO_PREFIX = "Send to ";
     static final String ID_ACCOUNT_SUBTITLE = "account_view_subtitle";
@@ -59,9 +64,22 @@ public final class ShareDriver {
     static final String TOAST_HAD_TEXT = "Google Voice already had text here: check it";
     static final String TOAST_WRONG_THREAD =
             "Google Voice opened a different conversation: your text is in voice2sms";
+    static final String TOAST_WRONG_THREAD_NO_TEXT =
+            "Google Voice opened a different conversation: opening in voice2sms";
     static final String TOAST_DRAFT = " A draft may remain in Google Voice.";
 
-    public enum State { WAIT_GV, ACCOUNT, SELECT, NEW_MESSAGE, PICKED, THREAD, CLEANUP, DONE, DEAD }
+    public enum State { WAIT_GV, ACCOUNT, SELECT, NEW_MESSAGE, PICKED, THREAD, CLEARING, CLEANUP, DONE, DEAD }
+
+    /**
+     * Shared in place of an empty body. Google Voice 2026.12.13 drops a share whose text is empty or only
+     * spaces once the account is picked; a zero-width space goes through, and is invisible if it is ever
+     * left behind. The driver treats it as the body (waits for it, checks it, clears it in cleanup) and,
+     * on our conversation, clears it before DONE.
+     */
+    public static final String PLACEHOLDER = "\u200B";
+
+    /** No text: how long an empty box on our conversation is given for GV to put the placeholder in. */
+    static final long EMPTY_GRACE_MS = 1000;
 
     public enum Action { NONE, CLICK, SET_TEXT_TO, CLEAR_COMPOSER, BACK, FALLBACK, DONE, STOP }
 
@@ -80,7 +98,7 @@ public final class ShareDriver {
         public final Action action;
         public final Target target;
         public final UiNode node;
-        /** SET_TEXT_TO: the digits to write; CLEAR_COMPOSER: "". Null otherwise. */
+        /** SET_TEXT_TO: the digits to write; CLEAR_COMPOSER: "" (or, with no text, the box minus the placeholder). Null otherwise. */
         public final String text;
         public final Reason reason;
         /** User-facing toast (no content: names, numbers, accounts or message text), or null. */
@@ -113,6 +131,12 @@ public final class ShareDriver {
     private final String e164;
     private final String national;
     private final String body;
+    /** The request had no text: {@link #body} is {@link #PLACEHOLDER}. */
+    private final boolean noText;
+    /** CLEARING: clears issued after the first, at most one. */
+    private int clearRetries;
+    /** No text: when our conversation was first seen with an empty box, or -1. */
+    private long emptySinceMs = -1;
     private final String account;
     private final long startMs;
 
@@ -128,8 +152,8 @@ public final class ShareDriver {
     private String rememberedName;
     private boolean nextClicked;
 
-    private boolean clickPending;
-    private long clickAtMs;
+    /** Times of own CLICK steps whose click event hasn't been seen yet, oldest first. */
+    private final List<Long> ownClicks = new ArrayList<>();
 
     // ------------------------------------------------------------------ cleanup state
 
@@ -140,13 +164,15 @@ public final class ShareDriver {
     private boolean clearProven;
     private int[] clearedBounds;
     private int backs;
+    private boolean sawNewCompose;
     private boolean draftMayRemain;
 
     public ShareDriver(String requestId, String e164, String body, String account, long startMs) {
         this.requestId = requestId;
         this.e164 = e164;
         this.national = nationalDigits(e164);
-        this.body = body != null ? body : "";
+        this.noText = normalize(body).isEmpty();
+        this.body = noText ? PLACEHOLDER : body;
         this.account = account;
         this.startMs = startMs;
         this.stageStartMs = startMs;
@@ -167,6 +193,7 @@ public final class ShareDriver {
     public Step onScreen(UiNode root, String rootPackage, long nowMs) {
         if (isFinished()) return Step.NONE;
         Snap s = new Snap(root, rootPackage);
+        if (s.kind == Kind.NEW_COMPOSE) sawNewCompose = true;
         if (state == State.CLEANUP) return cleanup(s, nowMs);
         if (timedOut(nowMs)) {
             enterCleanup(timeoutReason(), nowMs);
@@ -190,18 +217,21 @@ public final class ShareDriver {
                 return Step.NONE;
             case SELECT:
                 if (s.kind == Kind.NEWMSG) return writeTo(s, nowMs);
-                if (s.kind == Kind.CHOOSER || s.kind == Kind.THREAD) return takeover();
+                if (s.kind == Kind.CHOOSER || s.isAfterNext()) return takeover();
                 return Step.NONE;
             case NEW_MESSAGE:
                 if (s.kind == Kind.NEWMSG) return newMessage(s, nowMs);
-                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.kind == Kind.THREAD) return takeover();
+                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.isAfterNext()) return takeover();
                 return Step.NONE;
             case PICKED:
                 if (s.kind == Kind.NEWMSG) return picked(s, nowMs);
-                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.kind == Kind.THREAD) return takeover();
+                if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT || s.isAfterNext()) return takeover();
                 return Step.NONE;
+            case CLEARING:
+                return cleared(s, nowMs);
             case THREAD:
                 if (s.kind == Kind.THREAD) return thread(s, nowMs);
+                if (s.kind == Kind.NEW_COMPOSE) return newCompose(s, nowMs);
                 if (s.kind == Kind.CHOOSER || s.kind == Kind.SELECT) return takeover();
                 return Step.NONE;
             default:
@@ -211,15 +241,20 @@ public final class ShareDriver {
 
     /**
      * A TYPE_VIEW_CLICKED event from GV (OD87B): the first one within {@link #OWN_CLICK_WINDOW_MS} after
-     * an own CLICK step is the driver's; any other is a takeover.
+     * an own CLICK step is the driver's; any other is a takeover. {@code eventMs} is the event's own
+     * uptime stamp. It is delivered about 110 ms later, so the next own click can come in between: an event
+     * belongs to the latest own click before it, and uses up that click's allowance and every older one.
      */
-    public Step onClickEvent(long nowMs) {
+    public Step onClickEvent(long eventMs) {
         if (isFinished()) return Step.NONE;
-        if (clickPending && nowMs - clickAtMs <= OWN_CLICK_WINDOW_MS) {
-            clickPending = false;
+        for (int i = ownClicks.size() - 1; i >= 0; i--) {
+            long age = eventMs - ownClicks.get(i);
+            if (age < 0) continue; // the event predates this click
+            if (age > OWN_CLICK_WINDOW_MS) break;
+            ownClicks.subList(0, i + 1).clear();
             return Step.NONE;
         }
-        clickPending = false;
+        ownClicks.clear();
         // Mid-cleanup, once the body was cleared out of GV, the text must still reach the WebView.
         if (state == State.CLEANUP && clearProven) return fallback();
         return takeover();
@@ -351,16 +386,39 @@ public final class ShareDriver {
     /** After Next: F2 title check, then composer = body → DONE. */
     private Step thread(Snap s, long nowMs) {
         ComposeThreadMatcher.Result r = s.thread;
-        if (isOurRecipient(r.title)) {
-            if (normalize(r.draft).equals(normalize(body))) {
-                state = State.DONE;
-                return new Step(Action.DONE, null, null, null, null, null);
-            }
-            state = State.DEAD;
-            return new Step(Action.STOP, null, null, null, Reason.COMPOSER_TEXT, TOAST_HAD_TEXT);
-        }
-        if (s.editablesHolding(body).size() == 1) return abortNow(Reason.WRONG_THREAD, s, nowMs); // OD87A
+        if (isOurRecipient(r.title)) return composerCheck(r.draft, s.composerIn(r.anchor), nowMs);
+        // OD87A; with no text the placeholder may not show, but a wrong conversation after Next is still GV's.
+        if (emptyBody() || s.editablesHolding(body).size() == 1) return abortNow(Reason.WRONG_THREAD, s, nowMs);
         return takeover();
+    }
+
+    /**
+     * After Next, when GV stays on "New message": ready only with exactly one chip, ours, and composer =
+     * body. No chip or no text yet = still loading. Any other recipient set is the wrong conversation.
+     */
+    private Step newCompose(Snap s, long nowMs) {
+        List<String> chips = s.newComposeChips;
+        String draft = s.newComposer.text;
+        if (chips.isEmpty() || (!noText && normalize(draft).isEmpty())) return Step.NONE;
+        if (chips.size() == 1 && isOurRecipient(chips.get(0))) return composerCheck(draft, s.newComposer, nowMs);
+        if (emptyBody() || s.editablesHolding(body).size() == 1) return abortNow(Reason.WRONG_THREAD, s, nowMs); // OD87A
+        return takeover();
+    }
+
+    /**
+     * Our recipient is confirmed: DONE with exactly the body, else STOP and leave the text alone. With no
+     * text, the box holding exactly the placeholder is cleared first (CLEARING, then DONE); anything else
+     * in it is the user's and is left as it is. DONE carries the composer (null if not found): the adapter
+     * puts the cursor at its end and raises the keyboard there, so the user can type or send at once.
+     */
+    private Step composerCheck(String draft, UiNode composer, long nowMs) {
+        if (noText) return noTextCheck(draft != null ? draft : "", composer, nowMs);
+        if (normalize(draft).equals(normalize(body))) {
+            state = State.DONE;
+            return new Step(Action.DONE, null, composer, null, null, null);
+        }
+        state = State.DEAD;
+        return new Step(Action.STOP, null, null, null, Reason.COMPOSER_TEXT, TOAST_HAD_TEXT);
     }
 
     // ------------------------------------------------------------------ CLEANUP (OD86)
@@ -370,7 +428,7 @@ public final class ShareDriver {
         cleanupReason = reason;
         cleanupStepMs = nowMs;
         clearPhaseDone = !nextClicked; // the clear is for after Next only
-        // OD100: keep clickPending; the event for our own last click (often Next) can arrive after
+        // OD100: keep ownClicks; the event for our own last click (often Next) can arrive after
         // the first look that aborts, and must not read as a takeover mid-cleanup.
     }
 
@@ -404,7 +462,7 @@ public final class ShareDriver {
             }
         }
         if (gv && s.root != null && PANE_SELECT.equals(s.root.paneTitle)) {
-            if (backs < MAX_BACKS) {
+            if (backs < (sawNewCompose ? MAX_BACKS_NEW_COMPOSE : MAX_BACKS)) {
                 backs++;
                 return new Step(Action.BACK, null, null, null, null, null);
             }
@@ -416,7 +474,10 @@ public final class ShareDriver {
     private Step fallback() {
         Reason reason = cleanupReason != null ? cleanupReason : Reason.TIMEOUT;
         state = State.DEAD;
-        return new Step(Action.FALLBACK, null, null, null, reason, fallbackToast(reason, draftMayRemain));
+        // No body: no text of ours was ever in GV, so no draft of ours can remain.
+        String toast = emptyBody() && reason == Reason.WRONG_THREAD ? TOAST_WRONG_THREAD_NO_TEXT
+                : fallbackToast(reason, draftMayRemain && !emptyBody());
+        return new Step(Action.FALLBACK, null, null, null, reason, toast);
     }
 
     static String fallbackToast(Reason reason, boolean draftMayRemain) {
@@ -470,15 +531,14 @@ public final class ShareDriver {
     }
 
     private Step click(Target target, UiNode node, long nowMs) {
-        clickPending = true;
-        clickAtMs = nowMs;
+        ownClicks.add(nowMs);
         stageStartMs = nowMs;
         return new Step(Action.CLICK, target, node, null, null, null);
     }
 
     private Step takeover() {
         state = State.DEAD;
-        clickPending = false;
+        ownClicks.clear();
         return new Step(Action.STOP, null, null, null, Reason.TAKEOVER, TOAST_TOOK_OVER);
     }
 
@@ -570,6 +630,64 @@ public final class ShareDriver {
         return sb.toString();
     }
 
+    /** The request had no text (a contact card's SMS button): the placeholder stands in for it. */
+    private boolean emptyBody() {
+        return noText;
+    }
+
+    /**
+     * No text, our recipient confirmed. An empty box gets {@link #EMPTY_GRACE_MS} for GV to put the
+     * placeholder in, then DONE. A box holding the placeholder (alone, or added to a draft) has just the
+     * placeholder taken out (CLEARING); a box without it is the user's and is left as it is.
+     */
+    private Step noTextCheck(String draft, UiNode composer, long nowMs) {
+        if (draft.isEmpty()) {
+            if (emptySinceMs < 0) emptySinceMs = nowMs;
+            if (nowMs - emptySinceMs < EMPTY_GRACE_MS) return Step.NONE;
+            state = State.DONE;
+            return new Step(Action.DONE, null, composer, null, null, null);
+        }
+        if (draft.contains(PLACEHOLDER) && composer != null) {
+            state = State.CLEARING;
+            stageStartMs = nowMs;
+            return clearPlaceholder(composer);
+        }
+        state = State.DONE;
+        return new Step(Action.DONE, null, composer, null, null, null);
+    }
+
+    /** Writes the box back without the placeholder (for a box holding only it: ""). */
+    private static Step clearPlaceholder(UiNode composer) {
+        String rest = composer.text != null ? composer.text.replace(PLACEHOLDER, "") : "";
+        return new Step(Action.CLEAR_COMPOSER, null, composer, rest, null, null);
+    }
+
+    /**
+     * CLEARING: the look after the placeholder was taken out. The recipient is checked again (another
+     * conversation now = WRONG_THREAD fallback); a box still holding the placeholder gets one more clear;
+     * then DONE on the composer. Off GV or on a screen not yet recognized, wait (the stage timeout holds).
+     */
+    private Step cleared(Snap s, long nowMs) {
+        UiNode composer;
+        if (s.kind == Kind.THREAD) {
+            if (!isOurRecipient(s.thread.title)) return abortNow(Reason.WRONG_THREAD, s, nowMs);
+            composer = s.composerIn(s.thread.anchor);
+        } else if (s.kind == Kind.NEW_COMPOSE) {
+            List<String> chips = s.newComposeChips;
+            if (chips.isEmpty()) return Step.NONE;
+            if (chips.size() != 1 || !isOurRecipient(chips.get(0))) return abortNow(Reason.WRONG_THREAD, s, nowMs);
+            composer = s.newComposer;
+        } else {
+            return Step.NONE;
+        }
+        if (composer != null && composer.text != null && composer.text.contains(PLACEHOLDER) && clearRetries < 1) {
+            clearRetries++;
+            return clearPlaceholder(composer);
+        }
+        state = State.DONE;
+        return new Step(Action.DONE, null, composer, null, null, null);
+    }
+
     /** Line endings to "\n" and trailing whitespace dropped. */
     static String normalize(String s) {
         if (s == null) return "";
@@ -608,7 +726,7 @@ public final class ShareDriver {
 
     // ------------------------------------------------------------------ screen signatures
 
-    private enum Kind { FOREIGN, CHOOSER, SELECT, NEWMSG, THREAD, OTHER }
+    private enum Kind { FOREIGN, CHOOSER, SELECT, NEWMSG, NEW_COMPOSE, THREAD, OTHER }
 
     /** One classified root (R3 signatures over the fixture README). */
     private final class Snap {
@@ -618,6 +736,9 @@ public final class ShareDriver {
         final Map<UiNode, UiNode> parent = new IdentityHashMap<>();
         UiNode to;
         ComposeThreadMatcher.Result thread;
+        /** NEW_COMPOSE only: the message box and the To row's texts other than its label. */
+        UiNode newComposer;
+        List<String> newComposeChips;
 
         Snap(UiNode root, String pkg) {
             this.root = root;
@@ -638,6 +759,8 @@ public final class ShareDriver {
         private Kind classify() {
             if (!withViewId(ID_ACCOUNT_SUBTITLE).isEmpty()) return Kind.CHOOSER;
             if (PANE_SELECT.equals(root.paneTitle) && newConversationButton() != null) return Kind.SELECT;
+            // Before NEWMSG: with the cursor in its composer this screen would pass for the picker.
+            if (isNewCompose()) return Kind.NEW_COMPOSE;
             if (byText(TEXT_NEW_MESSAGE) != null) {
                 for (UiNode n : flat) {
                     if (n.editable && n.focused) {
@@ -652,6 +775,45 @@ public final class ShareDriver {
                 return Kind.THREAD;
             }
             return Kind.OTHER;
+        }
+
+        /** A screen only Next leads to. */
+        boolean isAfterNext() {
+            return kind == Kind.THREAD || kind == Kind.NEW_COMPOSE;
+        }
+
+        /**
+         * "New message" after Next: the title, a "To:" row, and exactly one editable, a writable
+         * EditText below that row. On the picker the one editable is the To field, inside the row.
+         */
+        private boolean isNewCompose() {
+            UiNode composer = null;
+            UiNode label = null;
+            boolean title = false;
+            for (UiNode n : flat) {
+                if (n.editable) {
+                    if (composer != null) return false;
+                    composer = n;
+                } else if (n.text != null) {
+                    String t = n.text.trim();
+                    if (TEXT_NEW_MESSAGE.equals(t)) title = true;
+                    if (label == null && TEXT_TO.equals(t)) label = n;
+                }
+            }
+            UiNode row = label != null ? parent.get(label) : null;
+            if (!title || row == null || composer == null || inside(composer, row)) return false;
+            if (!composer.isClass("EditText") || !composer.hasAction(UiNode.ACTION_SET_TEXT) || !composer.visible
+                    || composer.top() < row.bottom()) {
+                return false;
+            }
+            newComposer = composer;
+            newComposeChips = new ArrayList<>();
+            List<UiNode> inRow = new ArrayList<>();
+            flatten(row, inRow);
+            for (UiNode n : inRow) {
+                if (n != label && n.text != null && !n.text.trim().isEmpty()) newComposeChips.add(n.text);
+            }
+            return true;
         }
 
         List<UiNode> withViewId(String id) {
@@ -719,6 +881,21 @@ public final class ShareDriver {
                 if (n.editable && normalize(n.text).equals(want)) out.add(n);
             }
             return out;
+        }
+
+        /** The one editable inside the thread's composer row ({@code anchor}), else null. */
+        UiNode composerIn(int[] anchor) {
+            if (anchor == null) return null;
+            UiNode found = null;
+            for (UiNode n : flat) {
+                if (!n.editable || n.bounds == null) continue;
+                if (n.bounds[0] >= anchor[0] && n.bounds[1] >= anchor[1]
+                        && n.bounds[2] <= anchor[2] && n.bounds[3] <= anchor[3]) {
+                    if (found != null) return null;
+                    found = n;
+                }
+            }
+            return found;
         }
 
         /** The editable at the cleared composer's bounds, else the only editable, else null. */

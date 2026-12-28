@@ -269,6 +269,29 @@ public class SettingsActivity extends AppCompatActivity
             // D59 / OD45: a setup row without its own handler opens the screen that fixes it.
             wireSetupFixes();
 
+            wireTelegramContacts();
+
+            androidx.preference.EditTextPreference telegramRoutes =
+                    findPreference(com.voice2sms.telegram.TelegramRouting.KEY_ROUTES);
+            if (telegramRoutes != null) {
+                telegramRoutes.setOnBindEditTextListener(edit -> {
+                    edit.setSingleLine(false);
+                    edit.setMinLines(4);
+                    edit.setHorizontallyScrolling(false);
+                });
+                telegramRoutes.setSummaryProvider(pref -> {
+                    String text = ((androidx.preference.EditTextPreference) pref).getText();
+                    java.util.List<com.voice2sms.telegram.TelegramRoutes.ParseError> errors =
+                            new java.util.ArrayList<>();
+                    int n = com.voice2sms.telegram.TelegramRoutes.parse(text, errors).size();
+                    String s = n == 0 ? "None: all messages go by SMS"
+                            : n + (n == 1 ? " number goes" : " numbers go") + " to Telegram";
+                    if (!errors.isEmpty()) s += "\n⚠ " + errors.get(0) + (errors.size() > 1
+                            ? " (+" + (errors.size() - 1) + " more)" : "");
+                    return s;
+                });
+            }
+
             // Version + build (long-press to copy for bug reports)
             Preference version = findPreference("app_version");
             if (version != null) {
@@ -293,12 +316,67 @@ public class SettingsActivity extends AppCompatActivity
             }
         }
 
+        private static final String KEY_TELEGRAM_CONTACTS = "telegram_contacts";
+        private androidx.activity.result.ActivityResultLauncher<String> contactsLauncher;
+
+        /** Telegram contacts need READ_CONTACTS: a row to grant it, and a prompt when the switch goes on. */
+        private void wireTelegramContacts() {
+            Preference row = findPreference(KEY_TELEGRAM_CONTACTS);
+            if (row == null) return;
+            contactsLauncher = registerForActivityResult(
+                    new androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+                    granted -> refreshTelegramContacts());
+            row.setOnPreferenceClickListener(p -> {
+                requestTelegramContacts(true);
+                return true;
+            });
+            Preference people = findPreference(com.voice2sms.telegram.TelegramRouter.KEY_PREFER_TELEGRAM);
+            if (people != null) {
+                people.setOnPreferenceChangeListener((p, v) -> {
+                    if (Boolean.TRUE.equals(v)) requestTelegramContacts(false);
+                    return true;
+                });
+            }
+        }
+
+        private boolean contactsGranted() {
+            return requireContext().checkSelfPermission(android.Manifest.permission.READ_CONTACTS)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        }
+
+        /** Asks for READ_CONTACTS; once Android stops showing the dialog, a tap opens App info. */
+        private void requestTelegramContacts(boolean fromTap) {
+            if (contactsLauncher == null) return;
+            String perm = android.Manifest.permission.READ_CONTACTS;
+            android.content.SharedPreferences asked = requireContext().getSharedPreferences(
+                    SendLaterSettingsController.ASKED_PREFS, android.content.Context.MODE_PRIVATE);
+            boolean blocked = asked.getBoolean(perm, false) && !shouldShowRequestPermissionRationale(perm);
+            if (contactsGranted() || blocked) {
+                if (fromTap) {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", requireContext().getPackageName(), null)));
+                }
+                return;
+            }
+            asked.edit().putBoolean(perm, true).apply();
+            contactsLauncher.launch(perm);
+        }
+
+        private void refreshTelegramContacts() {
+            Preference row = findPreference(KEY_TELEGRAM_CONTACTS);
+            if (row == null) return;
+            row.setSummary(contactsGranted()
+                    ? "Allowed. Contacts with a 555-01xx number and a Telegram link open their Telegram chat."
+                    : "Off. Tap to allow: Telegram group, log and bot contacts, and the switch above, need it.");
+        }
+
         @Override
         public void onResume() {
             super.onResume();
             if (sendLater != null) {
                 sendLater.refresh();
             }
+            refreshTelegramContacts();
             Preference battery = home ? null : findPreference(KEY_SENDLATER_BATTERY);
             if (battery != null) {
                 updateBatteryStatus(battery);

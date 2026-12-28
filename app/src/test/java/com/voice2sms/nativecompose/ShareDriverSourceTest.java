@@ -95,7 +95,7 @@ public class ShareDriverSourceTest {
                 "BACK", "FALLBACK", "DONE", "STOP")), constants(memberType(step, "action")));
         Class<?> drv = cls(NcFixtures.DRIVER);
         assertEquals("State enum", new TreeSet<>(Arrays.asList("WAIT_GV", "ACCOUNT", "SELECT", "NEW_MESSAGE",
-                "PICKED", "THREAD", "CLEANUP", "DONE", "DEAD")),
+                "PICKED", "THREAD", "CLEARING", "CLEANUP", "DONE", "DEAD")),
                 constants(drv.getMethod("state").getReturnType()));
     }
 

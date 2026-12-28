@@ -30,7 +30,8 @@ import java.util.stream.Stream;
  *   <li>the adapter lives in the nativecompose package, is fed by the accessibility service, snapshots
  *       {@code getRootInActiveWindow()}, and its collection descent is gated on {@code positive_button}
  *       and the {@code voice_thread_host_container} (OD81);</li>
- *   <li>the nativecompose package performs only ACTION_CLICK, ACTION_SET_TEXT and GLOBAL_ACTION_BACK
+ *   <li>the nativecompose package performs only ACTION_CLICK, ACTION_SET_TEXT, GLOBAL_ACTION_BACK and, in
+ *       NativeComposeDriver alone (cursor to the end of the composer on DONE), ACTION_SET_SELECTION
  *       (F21, R4), no gestures; the accessibility config keeps {@code canPerformGestures} off;</li>
  *   <li>no Log call in the package takes node text, the body, a number, a name or an email (R5);</li>
  *   <li>the breaker is wired (R6): {@code breakerTripped} uses {@code DriverBreaker.tripped} and the
@@ -223,6 +224,12 @@ public class NativeComposeAdapterSourceTest {
                         || tok.equals("ACTION_SEND")) {
                     continue;
                 }
+                // DONE only: the cursor to the end of the filled composer (and its two Bundle keys).
+                if ((tok.equals("ACTION_SET_SELECTION") || tok.equals("ACTION_ARGUMENT_SELECTION_START_INT")
+                        || tok.equals("ACTION_ARGUMENT_SELECTION_END_INT"))
+                        && p.getFileName().toString().equals("NativeComposeDriver.java")) {
+                    continue;
+                }
                 bad.add(p.getFileName() + ": " + tok);
             }
             Matcher g = Pattern.compile("performGlobalAction\\s*\\(").matcher(c);
@@ -231,7 +238,8 @@ public class NativeComposeAdapterSourceTest {
                 if (!args.contains("GLOBAL_ACTION_BACK")) bad.add(p.getFileName() + ": performGlobalAction(" + args + ")");
             }
         }
-        assertTrue("only ACTION_CLICK, ACTION_SET_TEXT and GLOBAL_ACTION_BACK (F21, R4): " + bad, bad.isEmpty());
+        assertTrue("only ACTION_CLICK, ACTION_SET_TEXT, GLOBAL_ACTION_BACK and the DONE cursor move (F21, R4): "
+                + bad, bad.isEmpty());
     }
 
     @Test public void noGesturesAnywhereInPackageAndConfigKeepsThemOff() {
@@ -308,5 +316,12 @@ public class NativeComposeAdapterSourceTest {
         if (Pattern.compile("SharedPreferences[^;]*(requestId|request_id)").matcher(a).find()) {
             fail("request ids are never persisted (R3)");
         }
+    }
+
+    /** Seen on a phone: a timed-out share's picker came back with the old text for the next recipient. */
+    @Test public void everyShareGetsItsOwnTask() throws Exception {
+        String launcher = new String(java.nio.file.Files.readAllBytes(LAUNCHER), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(launcher.contains(
+                "share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);"));
     }
 }

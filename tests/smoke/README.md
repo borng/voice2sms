@@ -28,7 +28,7 @@ Environment variables:
 |--------------|------------------|------------------------------------------|
 | `ITERATIONS` | 3                | how many cold-start intent cycles to run |
 | `WAIT_SECS`  | 5                | time to wait for crash to appear         |
-| `RECIPIENT`  | `+12025550123`   | destination number (fictional 555-01xx; never sent, just URI) |
+| `RECIPIENT`  | `+12125552368`   | destination number (fictional; never sent, just URI). Not a 555-01xx number (exit 2) or one with a Telegram route: those never reach Google Voice |
 | `BODY`       | `smoke-test`     | body text (URL-encoded automatically; keep it one line) |
 | `ADB`        | `$ANDROID_HOME/platform-tools/adb`, then `/opt/android-sdk/platform-tools/adb`, then `adb` on PATH, then Windows `platform-tools/adb.exe` under `/mnt/c/Users/*` (WSL) | adb binary or a wrapper |
 | `SERIAL`     | none             | passed as `adb -s`                       |

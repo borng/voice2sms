@@ -24,6 +24,9 @@
     <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- The SMS permissions above imply a telephony radio. Texts go out through Google Voice, so
+         a tablet or Chromebook without one can still install the app. -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <!-- sendlater:engine permissions -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -43,6 +46,9 @@
          pre-flight and its versionCode (R2, OD65). -->
     <queries>
         <package android:name="com.google.android.apps.googlevoice" />
+        <!-- Telegram routing: check that Telegram is installed. -->
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
     </queries>
     <!-- nativecompose:nc-route end -->
     <application

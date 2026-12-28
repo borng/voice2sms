@@ -15,3 +15,4 @@ Format, one node per line, indented one space per depth under a `WINDOW` header:
 | share_thread_after_next.txt / share_share_into_thread.txt | step 4: the thread with the shared body in the composer (root pane still "Select conversation") |
 | launcher_newmsg.txt, launcher_newmsg_unknown.txt | New message from the launcher route (root pane "Messages"); unknown number gives "Send to (…)" |
 | launcher_share_thread.txt, launcher_new_thread_rawnumber.txt | threads (contact / raw number) |
+| share_new_compose_group.txt | step 4 on Google Voice 2026.11.29 (versionCode 4068905, S22, 2026-12-17) when the recipients have no conversation yet: still "New message", recipient chips in To, the shared body in the composer, no Next. Captured with two recipients; `NcFixtures.newCompose` drops the second chip. Back goes to the picker, then Select conversation, then out (three Backs) |

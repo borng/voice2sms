@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
@@ -35,6 +36,7 @@ import com.google.android.gms.wearable.WearableListenerService;
 import com.voice2sms.AutoSendAuth;
 import com.voice2sms.BuildConfig;
 import com.voice2sms.SmsHandlerActivity;
+import com.voice2sms.telegram.TelegramRouting;
 
 /**
  * Receives SMS send requests from the Voice2SMS watch companion over the Wearable
@@ -57,10 +59,7 @@ public class WearSmsListenerService extends WearableListenerService {
     private static final int NOTIF_SLOT_MASK = 0x3FF; // 1024 slots above NOTIF_ID_BASE
 
     // --- Dedup + rate limit ---
-    /** requestIds seen recently. Survives across invocations (static) but not process death. */
-    private static final Map<String, Long> SEEN = new ConcurrentHashMap<>();
-    static final long SEEN_TTL_MS = 5 * 60 * 1000L;
-
+    // Dedup is WearRequestLog (on disk: it survives process death).
     /** Rate history per sourceNodeId — deque of timestamps within the window. */
     private static final Map<String, Deque<Long>> RATE_HISTORY = new ConcurrentHashMap<>();
     static final int RATE_LIMIT_COUNT = 10;
@@ -73,10 +72,8 @@ public class WearSmsListenerService extends WearableListenerService {
     static final String STATUS_INVALID = "invalid_payload";
     static final String STATUS_DUPLICATE = "duplicate";
     static final String STATUS_RATE_LIMITED = "rate_limited";
-
-    // Prune seen-set only when it has grown enough to matter — keeps the hot path O(1)
-    // amortized rather than O(n) on every request.
-    private static final int PRUNE_SEEN_THRESHOLD = 64;
+    /** Neither sent nor shown (disk full, or nothing could be displayed): still on the data layer. */
+    static final String STATUS_NOT_SENT = "not_sent";
 
     // --- Intent extras ---
     /** Extra on the SENDTO intent so SmsHandlerActivity knows the request came from a watch. */
@@ -132,31 +129,61 @@ public class WearSmsListenerService extends WearableListenerService {
             return;
         }
 
-        prune();
-        if (SEEN.putIfAbsent(req.requestId, System.currentTimeMillis()) != null) {
-            if (BuildConfig.DEBUG) Log.d(TAG, "duplicate " + req.requestId + " from " + sourceNodeId);
-            sendAck(sourceNodeId, req.requestId, STATUS_DUPLICATE, null);
-            consumeDataItem(dataItemUri);
+        pruneRateHistory();
+        // On disk before anything is launched: only the first delivery of a request may send
+        // without asking.
+        WearRequestLog.Decision decision =
+                WearRequestLog.get(this).claim(req.requestId, SystemClock.elapsedRealtime());
+        if (decision != WearRequestLog.Decision.SEND) {
+            if (BuildConfig.DEBUG) Log.d(TAG, decision + " " + req.requestId + " from " + sourceNodeId);
+            if (decision == WearRequestLog.Decision.DUPLICATE) {
+                sendAck(sourceNodeId, req.requestId, STATUS_DUPLICATE, null);
+                consumeDataItem(dataItemUri);
+            } else {
+                boolean maybeSent = decision == WearRequestLog.Decision.REVIEW_MAYBE_SENT;
+                showForReview(req, maybeSent, sourceNodeId,
+                        maybeSent ? STATUS_DUPLICATE : STATUS_NOT_SENT, dataItemUri);
+            }
             return;
         }
 
         if (!allowRate(sourceNodeId)) {
             Log.w(TAG, "rate_limited " + sourceNodeId);
-            sendAck(sourceNodeId, req.requestId, STATUS_RATE_LIMITED, null);
-            consumeDataItem(dataItemUri);
+            showForReview(req, false, sourceNodeId, STATUS_RATE_LIMITED, dataItemUri);
             return;
         }
 
         // Notification first: on Android 14+ BAL can silently block the startActivity
         // below. The notification gives the user a tappable recovery path.
         Intent sendIntent = buildSendIntent(req);
-        postSendNotification(req, sendIntent);
+        boolean posted = postSendNotification(req, sendIntent);
 
         boolean launched = launchSendActivity(sendIntent);
+        if (!launched && !posted) {
+            // Nobody has seen this message: keep it, so a redelivery offers it for review.
+            WearRequestLog.get(this).reviewed(req.requestId, false);
+            sendAck(sourceNodeId, req.requestId, STATUS_NOT_SENT, "not_shown");
+            return;
+        }
         String reason = launched ? "activity_launched" : "notification_only";
         sendAck(sourceNodeId, req.requestId, STATUS_DISPATCHED, reason);
 
         consumeDataItem(dataItemUri);
+    }
+
+    /**
+     * Hands the message to the user instead of sending it: a notification that opens the normal
+     * review compose. Without notifications, the review screen itself is tried; Android may block
+     * that silently, so the request then stays open and on the data layer.
+     */
+    private void showForReview(WearPayloadValidator.Request req, boolean maybeSent,
+            String sourceNodeId, String status, Uri dataItemUri) {
+        Intent review = buildReviewIntent(req);
+        boolean shown = postReviewNotification(req, review, maybeSent);
+        if (!shown) launchSendActivity(review);
+        WearRequestLog.get(this).reviewed(req.requestId, shown);
+        sendAck(sourceNodeId, req.requestId, status, shown ? "review_shown" : "not_shown");
+        if (shown) consumeDataItem(dataItemUri);
     }
 
     // =================================================================
@@ -181,12 +208,19 @@ public class WearSmsListenerService extends WearableListenerService {
      * the watch, so the phone WebView should not prompt again.
      */
     private Intent buildSendIntent(WearPayloadValidator.Request req) {
+        Intent i = buildReviewIntent(req);
+        i.putExtra(SmsHandlerActivity.EXTRA_FORCE_AUTO_SEND, true);
+        AutoSendAuth.attach(i);
+        return i;
+    }
+
+    /** The same compose without the auto-send flag and token: it can only open for review. */
+    private Intent buildReviewIntent(WearPayloadValidator.Request req) {
         Intent i = new Intent(Intent.ACTION_SENDTO);
         i.setData(Uri.parse("smsto:" + req.phone));
         i.putExtra(Intent.EXTRA_TEXT, req.body);
+        // Also on a review: a watch message keeps its channel (no "people on Telegram" switch).
         i.putExtra(EXTRA_WEAR_REQUEST_ID, req.requestId);
-        i.putExtra(SmsHandlerActivity.EXTRA_FORCE_AUTO_SEND, true);
-        AutoSendAuth.attach(i);
         i.setClass(this, SmsHandlerActivity.class);
         i.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return i;
@@ -196,44 +230,81 @@ public class WearSmsListenerService extends WearableListenerService {
     //  Notification (always posted — user-facing recovery path)
     // =================================================================
 
-    private void postSendNotification(WearPayloadValidator.Request req, Intent contentIntent) {
-        if (!androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
-                .getBoolean("show_autosend_notification", true)) return;
+    /**
+     * False when Android would not show it. Not governed by show_autosend_notification, which hides
+     * "Sent" notices: Android can block the launch without telling us, and then this is all there is.
+     */
+    private boolean postSendNotification(WearPayloadValidator.Request req, Intent contentIntent) {
+        return post(req, contentIntent, null, goesToTelegram(req)
+                ? "Tap to open in Telegram" : "Tap to send via Google Voice", preview(req));
+    }
 
+    /** A "not sent" notice is the only sign of its message, so it gets a slot of its own (the tag). */
+    private boolean postReviewNotification(WearPayloadValidator.Request req, Intent reviewIntent,
+            boolean maybeSent) {
+        return maybeSent
+                ? post(req, reviewIntent, null, "Watch message may already be sent",
+                        preview(req) + "\nCheck " + (goesToTelegram(req) ? "Telegram" : "Google Voice")
+                                + " first. Tap to review.")
+                : post(req, reviewIntent, req.requestId, "Watch message not sent",
+                        preview(req) + "\nTap to review and send.");
+    }
+
+    private boolean goesToTelegram(WearPayloadValidator.Request req) {
+        return TelegramRouting.forNumber(this, req.phone, false).route != null;
+    }
+
+    private static String preview(WearPayloadValidator.Request req) {
+        return truncate(req.phone + " — " + req.body, 80);
+    }
+
+    /** Posts in the request's slot (under {@code tag}); false when Android would not show it. */
+    private boolean post(WearPayloadValidator.Request req, Intent contentIntent, String tag,
+            String title, String text) {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (nm == null) return;
+        if (nm == null) return false;
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
                         != PackageManager.PERMISSION_GRANTED) {
-            Log.w(TAG, "POST_NOTIFICATIONS not granted — BAL fallback notification will be suppressed");
-            return;
+            Log.w(TAG, "POST_NOTIFICATIONS not granted — watch notification suppressed");
+            return false;
         }
 
         ensureChannel(nm);
-
-        int id = stableId(req.requestId);
-        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags |= PendingIntent.FLAG_IMMUTABLE;
+        if (!canShow(nm)) {
+            Log.w(TAG, "watch notifications are turned off");
+            return false;
         }
-        PendingIntent pi = PendingIntent.getActivity(this, id, contentIntent, flags);
 
-        String preview = truncate(req.phone + " — " + req.body, 80);
+        // One PendingIntent per request: a review notice replaces the extras of an earlier
+        // "Tap to send", auto-send token included.
+        int id = stableId(req.requestId);
+        PendingIntent pi = PendingIntent.getActivity(this, id, contentIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         Notification notif = new NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.sym_action_chat)
-                .setContentTitle("Tap to send via Google Voice")
-                .setContentText(preview)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setContentIntent(pi)
                 .setAutoCancel(true)
                 .build();
 
-        // Mask to NOTIF_SLOT_BITS so the notify ID stays in a small reserved range and
+        // Mask to NOTIF_SLOT_MASK so the notify ID stays in a small reserved range and
         // re-posts of the same requestId collapse into a single notification slot.
-        nm.notify(NOTIF_ID_BASE + (id & NOTIF_SLOT_MASK), notif);
+        nm.notify(tag, NOTIF_ID_BASE + (id & NOTIF_SLOT_MASK), notif);
+        return true;
+    }
+
+    private static boolean canShow(NotificationManager nm) {
+        if (!nm.areNotificationsEnabled()) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true;
+        NotificationChannel ch = nm.getNotificationChannel(NOTIF_CHANNEL_ID);
+        return ch != null && ch.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     private void ensureChannel(NotificationManager nm) {
@@ -290,21 +361,11 @@ public class WearSmsListenerService extends WearableListenerService {
     }
 
     /**
-     * Lazy maintenance. Skips when the seen-set hasn't grown, and opportunistically
-     * evicts rate-history entries whose deque is empty after trimming — without this,
-     * RATE_HISTORY would slowly accumulate one entry per distinct node ever seen.
+     * Lazy maintenance: evicts rate-history entries whose deque is empty after trimming. Without
+     * this, RATE_HISTORY would slowly accumulate one entry per distinct node ever seen.
      */
-    private static void prune() {
+    private static void pruneRateHistory() {
         long now = System.currentTimeMillis();
-
-        if (SEEN.size() >= PRUNE_SEEN_THRESHOLD) {
-            long seenCutoff = now - SEEN_TTL_MS;
-            Iterator<Map.Entry<String, Long>> it = SEEN.entrySet().iterator();
-            while (it.hasNext()) {
-                if (it.next().getValue() < seenCutoff) it.remove();
-            }
-        }
-
         long rateCutoff = now - RATE_LIMIT_WINDOW_MS;
         Iterator<Map.Entry<String, Deque<Long>>> rit = RATE_HISTORY.entrySet().iterator();
         while (rit.hasNext()) {

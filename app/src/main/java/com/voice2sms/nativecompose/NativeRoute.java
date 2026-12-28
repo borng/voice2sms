@@ -3,8 +3,9 @@ package com.voice2sms.nativecompose;
 import com.voice2sms.sendlater.voice.logic.PhoneNumbers;
 
 /**
- * Routing for a compose handed to voice2sms (R2; D63, OD49, F14, F23, OD66, OD93): the voice2sms
- * WebView, or the native Google Voice app driven by the accessibility service.
+ * Routing for a compose handed to voice2sms (R2; D63, OD49, F14, F23, OD93): the voice2sms
+ * WebView, or the native Google Voice app driven by the accessibility service. An empty body still
+ * goes native (a contact card's SMS button sends none): the drive ends on the conversation's empty box.
  *
  * <p>Pure JVM: {@code SmsHandlerActivity} gathers the inputs (prefs, intent, device state) and
  * calls {@link #decide}; nothing here touches Android. {@code NATIVE} only when every
@@ -36,8 +37,6 @@ public final class NativeRoute {
         MULTI_RECIPIENT,
         /** Not a full number, or not NANP (OD93). */
         BAD_NUMBER,
-        /** Empty after trimming (OD66). */
-        EMPTY_BODY,
         /** Screen off or keyguard locked. */
         LOCKED,
         /** voice2sms's accessibility service is not bound. */
@@ -113,7 +112,6 @@ public final class NativeRoute {
         if (count > 1) return webview(Reason.MULTI_RECIPIENT, true);
         String e164 = PhoneNumbers.toE164(only, "US");
         if (e164 == null || !e164.startsWith(NANP_PREFIX)) return webview(Reason.BAD_NUMBER, true);
-        if (in.body == null || in.body.trim().isEmpty()) return webview(Reason.EMPTY_BODY, true);
         if (!in.screenOn || !in.unlocked) return webview(Reason.LOCKED, true);
         if (!in.a11yBound) return webview(Reason.A11Y_OFF, true);
         if (!in.gvInstalledEnabled) return webview(Reason.GV_MISSING, true);
@@ -132,7 +130,6 @@ public final class NativeRoute {
             case NO_RECIPIENT: why = "no recipient"; break;
             case MULTI_RECIPIENT: why = "more than one recipient"; break;
             case BAD_NUMBER: why = "not a US or Canada phone number"; break;
-            case EMPTY_BODY: why = "the message is empty"; break;
             case LOCKED: why = "the phone is locked"; break;
             case A11Y_OFF: why = "voice2sms accessibility is off"; break;
             case GV_MISSING: why = "the Google Voice app is missing or disabled"; break;

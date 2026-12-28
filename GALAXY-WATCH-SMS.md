@@ -272,13 +272,13 @@ must match.
   control chars except `\t \n \r`, DEL, and Unicode bidi overrides
   `U+202A-202E`, `U+2066-2069`)
 - `requestId` required, **non-optional** — regex `^[A-Za-z0-9_-]{1,64}$`.
-  Used for dedup (5-minute seen-set) and ack correlation.
+  Used for dedup (`WearRequestLog`, on disk) and ack correlation.
 
 **Phone → Watch (ack)**
 - `MessageClient.sendMessage(sourceNodeId, "/voice2sms/ack", bytes)`
 - Payload: UTF-8 JSON
   ```json
-  {"requestId":"...","status":"dispatched|invalid_payload|duplicate|rate_limited","reason":"..."}
+  {"requestId":"...","status":"dispatched|invalid_payload|duplicate|rate_limited|not_sent","reason":"..."}
   ```
 - **Ack semantics (important for watch UX):**
   - `dispatched` = handed to GV WebView pipeline with `force_auto_send=true`.
@@ -286,10 +286,13 @@ must match.
     rely on GV conversation sync for final confirmation.
   - `invalid_payload` = validator rejected; `reason` contains a short code
     (e.g. `invalid_phone`, `body_too_long`). Watch should surface this.
-  - `duplicate` = `requestId` already seen within 5 min. Likely a safe retry;
-    no action needed.
-  - `rate_limited` = per-node cap exceeded (10 requests / 60 s). Watch should
-    back off.
+  - `duplicate` = the phone already took this `requestId` on. It never sends
+    it again by itself. `reason` is `review_shown` when it asked the user to
+    review the message, `not_shown` when it could not show that.
+  - `rate_limited` = per-node cap exceeded (10 requests / 60 s). The phone
+    shows the message for review instead of sending it. Watch should back off.
+  - `not_sent` = the phone could not record the request or could not show
+    anything, so it did not send it. `reason` as for `duplicate`.
 - Missed acks are recoverable: DataClient items persist until the phone
   consumes them, so the watch can resend after timeout with a **new**
   `requestId` to force re-dispatch, or reuse the same `requestId` to probe
@@ -301,9 +304,15 @@ must match.
   authority** URI (`wear://*/voice2sms/requests/<id>` with
   `FILTER_LITERAL`). This propagates the delete to the watch so the item
   doesn't re-sync on reconnect.
-- Dedup seen-set is process-lifetime only. After phone process death the
-  window resets; idempotent `requestId` handles the rare duplicate that
-  creates.
+- The item is kept when the phone could show the user nothing (launch failed
+  and no notification possible), so a later redelivery can offer it again.
+- `WearRequestLog` writes the `requestId` to the private prefs file
+  `wear_request_log` (the last 1000 ids, no numbers or text) before it
+  launches anything. Only that first delivery can auto-send. A repeat within
+  5 minutes in the same process is ignored as the same delivery; any other
+  repeat is shown once as "Watch message may already be sent", which opens
+  the normal review compose (no `force_auto_send`, no token). Clearing the
+  app's data clears the log.
 
 ### Watch APK must handle
 
@@ -343,8 +352,9 @@ must match.
   `wear/*.java` from referencing `GVoiceWebViewActivity`, `V2SBridge`,
   `Voice2SmsApplication`, `setWebView`, `getWebView`.
 - `wearListener_requestId_mandatoryWithDedup` — `REQUEST_ID_RE`,
-  `missing_requestId`, `STATUS_DUPLICATE`, `SEEN` + `putIfAbsent` all
-  required.
+  `missing_requestId`, `STATUS_DUPLICATE` and the `WearRequestLog` claim all
+  required. `WearRedeliverySourceTest` and `WearRequestLogTest` cover what a
+  redelivery does.
 - `wearListener_alwaysPostsNotificationFallback` — notification channel,
   `PendingIntent.getActivity`, `POST_NOTIFICATIONS`, `checkSelfPermission`
   all required.
