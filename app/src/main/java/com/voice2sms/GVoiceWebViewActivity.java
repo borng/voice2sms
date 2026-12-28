@@ -146,7 +146,7 @@ public class GVoiceWebViewActivity extends Activity {
      * (Voice2SmsApplication.getOrCreateWebView, before its first load). Never re-added or removed
      * per Activity.
      */
-    static Object pageBridge() {
+    static PageBridge pageBridge() {
         return PAGE_BRIDGE;
     }
 
@@ -155,7 +155,7 @@ public class GVoiceWebViewActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_webview);
 
-        recipient = getIntent().getStringExtra("recipient");
+        recipient = blockPlaceholder(getIntent().getStringExtra("recipient"));
         body = getIntent().getStringExtra("body");
         regularAutoSend = wantsAutoSend(getIntent());
         AutoSendAuth.strip(getIntent());
@@ -290,6 +290,20 @@ public class GVoiceWebViewActivity extends Activity {
         // else: SPA loaded but no recipient — just show the WebView
     }
 
+    /**
+     * Placeholder numbers (555-01xx) stand in for Telegram groups and must never
+     * be texted. Returns null for them, so the compose screen opens with no recipient.
+     */
+    private String blockPlaceholder(String number) {
+        if (number != null && com.voice2sms.telegram.PhoneKey.isPlaceholder(number)) {
+            Log.w(TAG, "Blocked placeholder number from Google Voice");
+            android.widget.Toast.makeText(this, "Not sent: " + number
+                    + " is a placeholder number.", android.widget.Toast.LENGTH_LONG).show();
+            return null;
+        }
+        return number;
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -298,7 +312,7 @@ public class GVoiceWebViewActivity extends Activity {
         if (scheduledSend != null && scheduledSend.handle(intent, false)) return;
         if (scheduledSend != null) scheduledSend.onOtherIntent();
 
-        recipient = intent.getStringExtra("recipient");
+        recipient = blockPlaceholder(intent.getStringExtra("recipient"));
         body = intent.getStringExtra("body");
         regularAutoSend = wantsAutoSend(intent);
         AutoSendAuth.strip(intent);
@@ -435,7 +449,9 @@ public class GVoiceWebViewActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                Log.w(TAG, "Renderer gone! crashed=" + detail.didCrash());
+                // Only Android 8+ calls this; the check also keeps didCrash (API 26) off older ones.
+                boolean crashed = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && detail.didCrash();
+                Log.w(TAG, "Renderer gone! crashed=" + crashed);
                 Voice2SmsApplication app = (Voice2SmsApplication) getApplication();
                 app.onRendererGone();
                 // deliver sec-M1: the document holding the nonce is gone.

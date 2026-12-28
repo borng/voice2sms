@@ -18,7 +18,9 @@ Gemini's SENDTO is package-scoped and carries the flag only when
 Gemini SMS interception paths (confirmed on device):
 1. **Send button tap** — resource ID match → auto-send via GV
 2. **Modify/Edit button** — SENDTO intent → review mode (no auto-send)
-3. **Voice "Yes" confirm** — watchdog timer → auto-send via GV
+3. **Voice "Yes" confirm** — not intercepted since v2.1.1 (OD107): Gemini closes the card
+   as Back or Home would, so nothing sends; the user taps Send. A card that goes away and a
+   null-source click never send. The card is "Send button + a +number line" (`GeminiCardPolicy`).
 
 Other capture/send paths:
 4. **Wearable Data Layer receive** (v1.5.0) — `WearSmsListenerService` on path
@@ -45,6 +47,7 @@ Other capture/send paths:
 | `app/src/main/java/com/voice2sms/SetupActivity.java` | First-install setup wizard (steps 4 Send Later, 5 Battery; statuses refreshed in onResume) |
 | `app/src/main/java/com/voice2sms/SettingsActivity.java` | Launcher page: Scheduled messages card + grouped settings (nested `PreferenceScreen` per group in `preferences.xml`: Send Later, Default SMS app, Google account, Gemini, Notifications, About) + build stamp; `EXTRA_SHOW_SCHEDULED` |
 | `app/src/main/java/com/voice2sms/wear/WearSmsListenerService.java` | Receives `{phone,body,requestId}` from watch; trampolines to `SmsHandlerActivity` |
+| `app/src/main/java/com/voice2sms/wear/WearRequestLog.java` | On-disk log of watch request ids: only a first delivery auto-sends; a late or post-restart repeat is shown for review (`WearRequestLogTest`) |
 | `app/src/main/java/com/voice2sms/wear/WearPayloadValidator.java` | Pure-JVM payload validator (tested by `WearPayloadValidatorTest`) |
 | `app/src/main/assets/fingerprint-mask.js` | Anti-detection + dark mode |
 | `app/src/main/res/xml/gemini_accessibility_config.xml` | AccessibilityService config |
@@ -117,6 +120,7 @@ paths, and the auth callback — don't hide it behind a wrapper.
   - A reply that arrives in the ~10–200 ms between the sheet's commit and the listener's key-gate rebuild is dropped, so it cannot hold that message (the due-time check still reads the thread when a source is available).
   - **Replace and send** overwrites whatever is in the box at that moment, including a draft edited after the choice notification was posted.
   - Any foreground app can fire an exported SENDTO / VIEW at `SmsHandlerActivity` while a scheduled job runs; that ends the job (`onOtherIntent`) and it becomes a reminder. Denial of service only, never a wrong send.
+  - **Empty SMS links share a zero-width space** (`ShareDriver.PLACEHOLDER`), because Google Voice 2026.12.13 drops an empty share. The driver removes it on the right conversation. It can stay, invisible, in that person's Google Voice box if the drive ends early: the user takes over at the conversation picker, the accessibility service dies, the phone locks, or a timeout after Next. A later message typed there would carry it (UCS-2 encoding; it can break exact keyword replies like STOP).
   - `allowBackup="true"` still backs up the WebView's data (GV cookies) under the default rules; only Send Later's files are excluded.
 - **Stricter navigation allowlist** — `OriginGuard.isAllowedNavigation` (https + Google domains + `accounts.youtube.com`) replaced the old `contains("google.com")` check; Google sign-in through it still needs a device re-check.
 - **WebView DOM selectors unchecked** — the Send Later bubble, thread-title and thread-list selectors in inject.js and the `itemId=t.+E164` thread URL shape have not been verified against live GV.

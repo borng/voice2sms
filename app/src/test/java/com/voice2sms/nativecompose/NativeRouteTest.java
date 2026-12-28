@@ -19,7 +19,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Acceptance AC2 (R2, D63, OD49, F14, F23, OD66, OD93): JVM table test of the pure routing
+ * Acceptance AC2 (R2, D63, OD49, F14, F23, OD93): JVM table test of the pure routing
  * function {@code com.voice2sms.nativecompose.NativeRoute.decide(NativeRoute.Input)}.
  *
  * <p>Pinned contract: {@code static Decision decide(Input in)}; {@code Input} is a plain value
@@ -28,7 +28,7 @@ import java.util.Set;
  * screenOn; boolean unlocked; boolean a11yBound; boolean gvInstalledEnabled; String account;
  * boolean breakerTripped}. {@code Decision} carries {@code kind} (WEBVIEW | NATIVE), {@code reason}
  * (NONE, NOT_CHOSEN, AUTO_SEND, SCHEDULED, NOT_REVIEW_ENTRY, NO_RECIPIENT, MULTI_RECIPIENT,
- * BAD_NUMBER, EMPTY_BODY, LOCKED, A11Y_OFF, GV_MISSING, NO_ACCOUNT, GV_CHANGED), {@code e164}
+ * BAD_NUMBER, LOCKED, A11Y_OFF, GV_MISSING, NO_ACCOUNT, GV_CHANGED), {@code e164}
  * (when NATIVE) and {@code toastUser} (true iff openIn == native, kind == WEBVIEW and the reason
  * is a precondition failure).
  *
@@ -56,7 +56,7 @@ public class NativeRouteTest {
     private static final String RAW_2 = "202-555-0178";
 
     private static final Set<String> PRECONDITION_REASONS = new HashSet<>(Arrays.asList(
-            "NO_RECIPIENT", "MULTI_RECIPIENT", "BAD_NUMBER", "EMPTY_BODY", "LOCKED", "A11Y_OFF",
+            "NO_RECIPIENT", "MULTI_RECIPIENT", "BAD_NUMBER", "LOCKED", "A11Y_OFF",
             "GV_MISSING", "NO_ACCOUNT", "GV_CHANGED"));
 
     // ------------------------------------------------------------------ reflection harness
@@ -200,7 +200,7 @@ public class NativeRouteTest {
         Set<String> names = new HashSet<>();
         for (Object v : all) names.add(((Enum<?>) v).name());
         assertEquals(new HashSet<>(Arrays.asList("NONE", "NOT_CHOSEN", "AUTO_SEND", "SCHEDULED",
-                "NOT_REVIEW_ENTRY", "NO_RECIPIENT", "MULTI_RECIPIENT", "BAD_NUMBER", "EMPTY_BODY",
+                "NOT_REVIEW_ENTRY", "NO_RECIPIENT", "MULTI_RECIPIENT", "BAD_NUMBER",
                 "LOCKED", "A11Y_OFF", "GV_MISSING", "NO_ACCOUNT", "GV_CHANGED")), names);
         Object kind = field(newDecisionVia(new In()), "kind");
         Set<String> kinds = new HashSet<>();
@@ -337,12 +337,13 @@ public class NativeRouteTest {
                 "BAD_NUMBER", true);
     }
 
-    // ------------------------------------------------------------------ body (OD66)
+    // ------------------------------------------------------------------ body
 
-    @Test public void emptyBody_webviewEmptyBody_toast() throws Exception {
-        assertWebview("body null", new In().set("body", null), "EMPTY_BODY", true);
-        assertWebview("body empty", new In().set("body", ""), "EMPTY_BODY", true);
-        assertWebview("body whitespace", new In().set("body", "  \n\t "), "EMPTY_BODY", true);
+    @Test public void emptyBody_stillNative() throws Exception {
+        // A contact card's SMS button sends no text: it still opens in Google Voice, on an empty box.
+        assertNative("body null", new In().set("body", null), E164);
+        assertNative("body empty", new In().set("body", ""), E164);
+        assertNative("body whitespace", new In().set("body", "  \n\t "), E164);
     }
 
     // ------------------------------------------------------------------ device preconditions
@@ -379,7 +380,6 @@ public class NativeRouteTest {
             new In().set("recipients", null),
             new In().set("recipients", new String[] {RAW, RAW_2}),
             new In().set("recipients", new String[] {"+447700900123"}),
-            new In().set("body", " "),
             new In().set("screenOn", false),
             new In().set("unlocked", false),
             new In().set("a11yBound", false),

@@ -34,7 +34,8 @@ import java.util.UUID;
  * {@code getRootInActiveWindow()}, converts it to a {@link UiNode} snapshot (collection nodes are read only
  * where {@link SnapshotRules} allows: account chooser and New message, never with a positive_button,
  * never under the thread host), feeds the pure {@link ShareDriver}, and performs the returned step on the
- * node of that same snapshot. The only node actions are ACTION_CLICK and ACTION_SET_TEXT; the only global
+ * node of that same snapshot. The only node actions are ACTION_CLICK, ACTION_SET_TEXT and, on DONE only,
+ * ACTION_SET_SELECTION (cursor to the end of the composer after a click on it raised the keyboard); the only global
  * action is GLOBAL_ACTION_BACK. No gestures, no coordinates, never a send control (D62).
  *
  * <p>One drive at a time ({@link DriveRegistry}): a new request replaces the running one with a toast
@@ -122,7 +123,8 @@ public final class NativeComposeDriver {
                 @Override public void run() {
                     Drive d = drive;
                     if (d != null) finish(d, ShareDriver.Action.FALLBACK, ShareDriver.Reason.TIMEOUT,
-                            ShareDriver.fallbackToast(ShareDriver.Reason.TIMEOUT, true));
+                            ShareDriver.fallbackToast(ShareDriver.Reason.TIMEOUT,
+                                    !ShareDriver.normalize(d.body).isEmpty()));
                 }
             });
         }
@@ -188,7 +190,7 @@ public final class NativeComposeDriver {
         CharSequence pkg = event.getPackageName();
         boolean gv = pkg != null && ShareDriver.GV_PACKAGE.contentEquals(pkg);
         if (gv && type == AccessibilityEvent.TYPE_VIEW_CLICKED) {
-            final long at = SystemClock.uptimeMillis();
+            final long at = event.getEventTime(); // when it was clicked, not when it got here
             w.post(new Runnable() {
                 @Override public void run() {
                     onClick(at);
@@ -290,9 +292,15 @@ public final class NativeComposeDriver {
                 lookSoon();
                 return;
             }
+            case DONE: {
+                // The composer is filled and ours: focus it with the keyboard up and the cursor at the end.
+                AccessibilityNodeInfo n = snap != null && step.node != null ? snap.info(step.node) : null;
+                if (n != null) focusAtEnd(n);
+                finish(d, step.action, step.reason, step.toast);
+                return;
+            }
             case FALLBACK:
             case STOP:
-            case DONE:
                 finish(d, step.action, step.reason, step.toast);
                 return;
             default:
@@ -302,6 +310,22 @@ public final class NativeComposeDriver {
     private void lookSoon() {
         worker.removeCallbacks(lookRunnable);
         worker.postDelayed(lookRunnable, AFTER_WRITE_MS);
+    }
+
+    /** A click on the composer (focus + keyboard), then the cursor to the end of its text. */
+    private static void focusAtEnd(AccessibilityNodeInfo n) {
+        try {
+            n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+            n.refresh();
+            CharSequence t = n.getText();
+            int end = t != null ? t.length() : 0;
+            Bundle args = new Bundle();
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, end);
+            args.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, end);
+            n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args);
+        } catch (RuntimeException e) {
+            if (BuildConfig.DEBUG) Log.d(TAG, "focus not performed: " + e.getClass().getSimpleName());
+        }
     }
 
     private static boolean writeText(AccessibilityNodeInfo n, String value) {

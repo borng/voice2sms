@@ -82,6 +82,15 @@ public final class AutoSendNotices {
         return nm;
     }
 
+    /** The manager, or null when Android would not show a notice on this channel. */
+    public static NotificationManager visibleManager(Context c) {
+        NotificationManager nm = manager(c);
+        if (nm == null || !nm.areNotificationsEnabled()) return null;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return nm;
+        NotificationChannel ch = nm.getNotificationChannel(CHANNEL_ID);
+        return ch != null && ch.getImportance() != NotificationManager.IMPORTANCE_NONE ? nm : null;
+    }
+
     static void ensureChannel(NotificationManager nm) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         if (nm.getNotificationChannel(CHANNEL_ID) != null) return;

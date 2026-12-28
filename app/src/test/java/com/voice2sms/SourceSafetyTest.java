@@ -187,6 +187,7 @@ public class SourceSafetyTest {
                 "getWebView"};
         for (String file : new String[]{
                 "wear/WearSmsListenerService.java",
+                "wear/WearRequestLog.java",
                 "wear/WearPayloadValidator.java"}) {
             String src = stripComments(read(file));
             for (String f : forbidden) {
@@ -223,8 +224,8 @@ public class SourceSafetyTest {
 
         String service = stripComments(read("wear/WearSmsListenerService.java"));
         assertTrue(
-                "WearSmsListenerService must maintain a seen-set for requestId dedup",
-                service.contains("SEEN") && service.contains("putIfAbsent"));
+                "WearSmsListenerService must claim every requestId in the persisted WearRequestLog",
+                service.contains("WearRequestLog.get(this).claim(req.requestId,"));
         assertTrue(
                 "WearSmsListenerService must emit a duplicate ack status",
                 service.contains("STATUS_DUPLICATE"));
@@ -639,6 +640,32 @@ public class SourceSafetyTest {
             }
             from = idx + needle.length();
         }
+    }
+
+    /**
+     * Guard: a Telegram placeholder number (NPA-555-01xx) must never reach
+     * Google Voice. SmsHandlerActivity routes it to Telegram; GVoiceWebViewActivity
+     * drops it as a second line of defence, covering paths that skip the handler
+     * (RespondViaMessageService). Every read of the "recipient" extra must go
+     * through blockPlaceholder(), and blockPlaceholder() must call isPlaceholder.
+     */
+    @Test
+    public void gvWebView_blocksTelegramPlaceholderRecipients() throws IOException {
+        String src = stripComments(read("GVoiceWebViewActivity.java"));
+        assertTrue("blockPlaceholder must call PhoneKey.isPlaceholder",
+                src.contains("PhoneKey.isPlaceholder("));
+        int reads = src.split("getStringExtra\\(\"recipient\"\\)", -1).length - 1;
+        int guarded = src.split("blockPlaceholder\\((?:\\w+(?:\\(\\))?\\.)?getStringExtra\\(\"recipient\"\\)", -1).length - 1;
+        assertTrue("GVoiceWebViewActivity must read the recipient extra", reads > 0);
+        assertEquals("every recipient read must go through blockPlaceholder()", reads, guarded);
+    }
+
+    /** Guard: a scheduled send never texts a placeholder number (see gvWebView_blocks...). */
+    @Test
+    public void scheduledSender_refusesTelegramPlaceholderRecipients() throws IOException {
+        String src = stripComments(read("sendlater/send/WebViewScheduledSender.java"));
+        assertTrue("WebViewScheduledSender.start must refuse placeholder recipients",
+                src.contains("PhoneKey.isPlaceholder(message.getRecipientE164())"));
     }
 
     // Strip line and block comments so source text checks do not false-positive

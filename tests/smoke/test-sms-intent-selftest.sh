@@ -127,6 +127,10 @@ check "exit 0" "$([ "$rc" -eq 0 ]; echo $?)"
 check "other service kept" "$(tr ':' '\n' <<<"$final" | grep -qx "$OTHER"; echo $?)"
 check "ours restored" "$(has_ours "$final"; echo $?)"
 
+run_case placeholder "$OURS" RECIPIENT=+12025550123
+check "exit 2 on a 555-01xx recipient" "$([ "$rc" -eq 2 ]; echo $?)"
+check "nothing sent to the phone" "$([ ! -s "$D/log" ]; echo $?)"
+
 # Interrupted mid-run: SIGTERM while the fake force-stop sleeps.
 D="$WORK/term"; mkdir -p "$D"; printf '%s' "$OURS" >"$D/setting"; echo 0 >"$D/launched"; : >"$D/log"
 env FAKE_DIR="$D" ADB="$WORK/adb" ITERATIONS=3 WAIT_SECS=0 CLEANUP=0 A11Y_BIND_SECS=2 FAKE_STOP_SLEEP=2 \

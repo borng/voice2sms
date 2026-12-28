@@ -38,8 +38,8 @@ android {
         applicationId "com.voice2sms"
         minSdk 30
         targetSdk 34
-        versionCode project.hasProperty('VERSION_CODE') ? project.property('VERSION_CODE').toInteger() : 1
-        versionName project.hasProperty('VERSION_NAME') ? project.property('VERSION_NAME') : "2.1.0"
+        versionCode project.hasProperty('VERSION_CODE') ? project.property('VERSION_CODE').toInteger() : 20101
+        versionName project.hasProperty('VERSION_NAME') ? project.property('VERSION_NAME') : "2.1.1"
         buildConfigField 'String', 'GIT_SHA', "\"${computeGitSha()}\""
         buildConfigField 'String', 'BUILD_DATE', "\"${computeBuildDate()}\""
     }

@@ -77,6 +77,12 @@ public final class AutoSendNotifier {
             return;
         }
         ensureChannel(nm);
+        if (channelBlocked(nm)) {
+            // Android would drop "Sent" and leave the watch's "Tap to send" in this slot: one tap
+            // from sending a second copy.
+            nm.cancel(notifId);
+            return;
+        }
         Notification notif = new NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(android.R.drawable.sym_action_chat)
                 .setContentTitle(com.voice2sms.autosend.AutoSendTexts.sentTo(who))
@@ -86,6 +92,12 @@ public final class AutoSendNotifier {
                 .setAutoCancel(true)
                 .build();
         nm.notify(notifId, notif);
+    }
+
+    private static boolean channelBlocked(NotificationManager nm) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false;
+        NotificationChannel ch = nm.getNotificationChannel(CHANNEL_ID);
+        return ch != null && ch.getImportance() == NotificationManager.IMPORTANCE_NONE;
     }
 
     static void ensureChannel(NotificationManager nm) {

@@ -243,7 +243,7 @@ public class AutoSendCollisionTest {
         String newIntent = block(a, "protected void onNewIntent\\(Intent intent\\)\\s*\\{");
         int handle = newIntent.indexOf("scheduledSend.handle(intent, false)) return;");
         int set = newIntent.indexOf("regularAutoSend = wantsAutoSend(intent);");
-        int recipient = newIntent.indexOf("recipient = intent.getStringExtra(\"recipient\");");
+        int recipient = newIntent.indexOf("recipient = blockPlaceholder(intent.getStringExtra(\"recipient\"));");
         assertTrue(handle >= 0 && set > handle && recipient > handle);
         assertEquals("one assignment in onNewIntent", newIntent.indexOf("regularAutoSend ="),
                 newIntent.lastIndexOf("regularAutoSend ="));

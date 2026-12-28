@@ -97,7 +97,9 @@ public final class WebViewScheduledSender implements ScheduledSender {
         if (context == null || message == null) return false;
         final Context app = context.getApplicationContext();
         final long id = message.getId();
-        if (message.getRecipientE164() == null || message.getText() == null) {
+        if (message.getRecipientE164() == null || message.getText() == null
+                || com.voice2sms.telegram.PhoneKey.isPlaceholder(message.getRecipientE164())) {
+            // A placeholder number (a Telegram group's stand-in contact) is never texted.
             // A corrupt row: nothing can be typed. Report it so the reminder is the generic
             // "Couldn't send automatically", never the default "Unlock to send" (gate-residuals).
             return notStarted(app, id, ScheduledSendController.DETAIL_NO_RECIPIENT);

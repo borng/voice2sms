@@ -69,17 +69,29 @@ public class VoiceOverlaySourceTest {
     /** Gemini ids in GeminiSmsInterceptService at baseline (main @ 7fa8184). */
     private static final Set<String> GEMINI_ID_NAMES = new TreeSet<>(Arrays.asList(
             "assistant_robin_lockscreen_compatible_action_card_button_element",
-            "assistant_robin_floaty_title_text", "assistant_robin_action_card_text"));
+            "assistant_robin_action_card_text"));
 
     // Baseline hashes (main @ 7fa8184 == feature/send-later @ c6024c5), whitespace-collapsed SHA-256.
     // Re-pinned by privacy-logging (I7, F1): the NOTIFICATION and Click Log.d calls are now
     // under if (BuildConfig.DEBUG); no other change in either block.
     // GEMINI_PATH_SHA re-pinned by dlv-autosend-auth (sec-main-high): fireSendIntent now scopes the
     // SENDTO to this package and attaches the AutoSendAuth token when auto-send is on; nothing else.
+    // Both re-pinned by OD106 (v2.1.1): Gemini 17.78+ has no card title; the card is cached by its
+    // Send button + a +number line (GeminiCardPolicy), the voice "Yes" fires only on a Gemini toast
+    // soon after the card [OD107: toast trigger removed, voice Yes not intercepted], and the
+    // card-gone / watchdog / null-source-click sends are removed. The
+    // Gemini path now ends at clearSmsCache() (checkVoiceConfirmPath no longer exists).
+    // GEMINI_PATH_SHA re-pinned by OD108 (v2.1.1 attacker review): a Send tap sends the card on
+    // screen at that moment (GeminiCardPolicy.sendSource), the cache only once the card has left
+    // Gemini's window, only Gemini's own window is read, and a Gemini scan with no SMS card drops
+    // the cache.
+    // GEMINI_PATH_SHA re-pinned 2026-12-17 (2.2): a plain US number as our card's heading is the
+    // recipient (GeminiCardPolicy.readNumberCard), and a Send tap on our own card whose number
+    // can't be read says "Not sent" instead of doing nothing.
     private static final String NOTIFICATION_BLOCK_SHA =
-            "9ff11f8be278f41d89f057a0c3c5f79f650fdba2708b6f93cc3d2a5c56a2b221";
+            "e956f034d5223bb42ed8e2085c080de9d17c1c531566c92bdd781b38392ac5eb";
     private static final String GEMINI_PATH_SHA =
-            "3e3a4190eec741d6285d40c3af809bc74789bde9013d75fab484c107333e8984";
+            "7bdd17c73bba9a1b9a5f8afdde0a1b15588a7aedab87fe69aa2d4bf09c43d106";
     private static final String SERVICE_INFO_SHA =
             "6e08862e86ec26f86a34f3c7b65799bc8a64b68b36d3db87a46cf704bc1bd483";
     private static final String CONFIG_XML_SHA =
@@ -343,10 +355,10 @@ public class VoiceOverlaySourceTest {
 
         int g = src.indexOf(GEMINI_START);
         assertTrue("Gemini path present", g >= 0);
-        int m = src.indexOf("private void checkVoiceConfirmPath()");
+        int m = src.indexOf("private void clearSmsCache()");
         assertTrue(m > g);
         int mEnd = close(src, src.indexOf('{', m));
-        assertEquals("I8: Gemini interception code (window/content/click paths through checkVoiceConfirmPath) changed",
+        assertEquals("I8: Gemini interception code (window/content/click paths through clearSmsCache) changed",
                 GEMINI_PATH_SHA, sha(norm(src.substring(g, mEnd + 1))));
 
         int i1 = src.indexOf("info.eventTypes");
